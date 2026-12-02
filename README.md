@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/fudge.jpg" width="600" alt="Fudge, a brownie in sunglasses and headphones, lounging on a beanbag with a laptop that says Fudge you!">
+</p>
+
 # Fudge
 
 A sidebar for iTerm2 that keeps track of every Claude Code session you have open.
