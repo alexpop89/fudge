@@ -1,0 +1,54 @@
+"""Decides whether a past conversation can be resumed, then has the launcher open it in a new tab."""
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Optional, Union
+
+from .iterm_launcher import LaunchFailed
+from .transcripts import Conversation
+
+ALREADY_OPEN = "That conversation is already open."
+NO_FOLDER = "That conversation's folder no longer exists."
+NO_WINDOW = "Couldn't open a new iTerm2 tab."
+UNSAFE_FOLDER = "That conversation's folder name has control characters, so it can't be typed safely."
+
+
+class Resumer:
+    """index: find(id) -> (Conversation, mtime) or None. opened: live_session_ids(), remember(id, tab).
+    launcher: async open(cwd, id) -> the new tab's iTerm2 session id."""
+
+    def __init__(self, index, opened, launcher):
+        self._index, self._opened, self._launcher = index, opened, launcher
+
+    async def resume(self, session_id: str) -> Optional[dict]:
+        """None: no such listed conversation. Otherwise {"ok": True} or {"ok": False, "error"}."""
+        checked = await asyncio.to_thread(self._check, session_id)
+        return await self._open(checked) if isinstance(checked, Conversation) else checked
+
+    def _check(self, session_id: str) -> Union[None, Conversation, dict]:
+        found = self._index.find(session_id)
+        if found is None:
+            return None
+        if session_id in self._opened.live_session_ids():
+            return _refusal(ALREADY_OPEN)
+        return _folder_refusal(found[0].cwd) or found[0]
+
+    async def _open(self, conversation: Conversation) -> dict:
+        try:
+            tab_id = await self._launcher.open(conversation.cwd, conversation.session_id)
+        except LaunchFailed:
+            return _refusal(NO_WINDOW)
+        self._opened.remember(conversation.session_id, tab_id)
+        return {"ok": True}
+
+
+def _folder_refusal(cwd: str) -> Optional[dict]:
+    """The command is typed into the window, so a control character would act as a keystroke, not as text."""
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in cwd):
+        return _refusal(UNSAFE_FOLDER)
+    return None if os.path.isdir(cwd) else _refusal(NO_FOLDER)
+
+
+def _refusal(message: str) -> dict:
+    return {"ok": False, "error": message}

@@ -1,0 +1,79 @@
+"""Adds or removes the status hook in Claude Code settings and the iTerm2 AutoLaunch shim."""
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable, List, Sequence
+
+EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest",
+          "Notification", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop")
+INSTALL_DIR = Path(__file__).resolve().parent.parent
+HOOK_COMMAND = f"/usr/bin/python3 {shlex.quote(str(INSTALL_DIR / 'record_status.py'))}"
+SETTINGS = Path.home() / ".claude" / "settings.json"
+AUTOLAUNCH = Path.home() / "Library" / "Application Support" / "iTerm2" / "Scripts" / "AutoLaunch" / "claude_projects.py"
+SHIM = f'''"""iTerm2 AutoLaunch shim: the Fudge panel lives in {INSTALL_DIR}."""
+import sys
+
+sys.path.insert(0, {str(INSTALL_DIR)!r})
+
+import iterm2  # noqa: E402
+from claude_projects.app import main  # noqa: E402
+
+iterm2.run_forever(main)
+'''
+
+
+def add_hooks(settings: dict, command: str) -> dict:
+    hooks = settings.setdefault("hooks", {})
+    for event in EVENTS:
+        if not _has_command(hooks.get(event, []), command):
+            hooks.setdefault(event, []).append({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
+    return settings
+
+
+def remove_hooks(settings: dict, command: str) -> dict:
+    hooks = settings.get("hooks", {})
+    for event, groups in list(hooks.items()):
+        kept = [group for group in (_without(group, command) for group in groups) if group["hooks"]]
+        hooks[event] = kept
+        if not kept:
+            del hooks[event]
+    return settings
+
+
+def _has_command(groups: List[dict], command: str) -> bool:
+    return any(hook.get("command") == command for group in groups for hook in group.get("hooks", []))
+
+
+def _without(group: dict, command: str) -> dict:
+    return dict(group, hooks=[hook for hook in group.get("hooks", []) if hook.get("command") != command])
+
+
+def update_settings(path: Path, change: Callable[[dict, str], dict], command: str = HOOK_COMMAND) -> None:
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    if path.exists():
+        shutil.copy2(path, path.with_name(f"{path.name}.bak-claude-projects-{int(time.time())}"))
+    _atomic_write(path, json.dumps(change(settings, command), indent=2, ensure_ascii=False) + "\n")
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
+    os.replace(tmp_path, path)
+
+
+def main(argv: Sequence[str]) -> None:
+    if "--uninstall" in argv:
+        update_settings(SETTINGS, remove_hooks)
+        AUTOLAUNCH.unlink(missing_ok=True)
+        return print(f"Removed hooks from {SETTINGS} and {AUTOLAUNCH}")
+    update_settings(SETTINGS, add_hooks)
+    _atomic_write(AUTOLAUNCH, SHIM)
+    print(f"Added hooks to {SETTINGS} and wrote {AUTOLAUNCH}")

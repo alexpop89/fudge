@@ -1,0 +1,108 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from claude_projects.hook import handle, iterm_session_guid
+from claude_projects.status_store import DIR_ENV, StatusStore
+
+GUID = "793BECAB-36D3-4E13-B4D1-D6846093154C"
+ITERM_ENV = {"ITERM_SESSION_ID": f"w0t5p0:{GUID}"}
+SCRIPT = Path(__file__).resolve().parent.parent / "record_status.py"
+
+
+class ItermSessionGuidTest(unittest.TestCase):
+    def test_extracts_guid(self):
+        self.assertEqual(iterm_session_guid(ITERM_ENV), GUID)
+
+    def test_none_outside_iterm_or_malformed(self):
+        for env in ({}, {"ITERM_SESSION_ID": ""}, {"ITERM_SESSION_ID": GUID}, {"ITERM_SESSION_ID": "w0t0p0:"}):
+            with self.subTest(env=env):
+                self.assertIsNone(iterm_session_guid(env))
+
+
+class HandleTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = StatusStore(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_records_status_project_dir_and_claude_session(self):
+        payload = {"hook_event_name": "UserPromptSubmit", "cwd": "/p/pawpy/src", "session_id": "c-1"}
+        handle(payload, dict(ITERM_ENV, CLAUDE_PROJECT_DIR="/p/pawpy"), self.store)
+        record = self.store.read(GUID)
+        self.assertEqual((record["status"], record["project_dir"], record["claude_session_id"]), ("working", "/p/pawpy", "c-1"))
+
+    def test_falls_back_to_payload_cwd_without_project_dir(self):
+        handle({"hook_event_name": "Stop", "cwd": "/p/pawpy"}, ITERM_ENV, self.store)
+        self.assertEqual(self.store.read(GUID)["project_dir"], "/p/pawpy")
+
+    def test_ignores_sessions_outside_iterm(self):
+        handle({"hook_event_name": "Stop", "cwd": "/p"}, {}, self.store)
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_unmapped_event_keeps_previous_status(self):
+        handle({"hook_event_name": "PermissionRequest"}, ITERM_ENV, self.store)
+        handle({"hook_event_name": "SubagentStop"}, ITERM_ENV, self.store)
+        self.assertEqual(self.store.read(GUID)["status"], "waiting")
+
+    def test_subagents_are_tracked_under_their_iterm_session_without_touching_status(self):
+        handle({"hook_event_name": "UserPromptSubmit"}, ITERM_ENV, self.store)
+        handle({"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "Explore"}, ITERM_ENV, self.store)
+        self.assertEqual(self.store.child(GUID).read("a1")["type"], "Explore")
+        self.assertEqual(self.store.read(GUID)["status"], "working")
+
+    def test_session_end_forgets_the_session(self):
+        handle({"hook_event_name": "Stop"}, ITERM_ENV, self.store)
+        handle({"hook_event_name": "SessionEnd"}, ITERM_ENV, self.store)
+        self.assertIsNone(self.store.read(GUID))
+
+
+class HookScriptIntegrationTest(unittest.TestCase):
+    """Runs record_status.py the way Claude Code does: JSON on stdin, env vars set."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = dict(os.environ, **ITERM_ENV, **{DIR_ENV: self.tmp.name})
+        self.env.pop("CLAUDE_PROJECT_DIR", None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_hook(self, stdin, env=None):
+        return subprocess.run([sys.executable, str(SCRIPT)], input=stdin, env=env or self.env,
+                              capture_output=True, text=True, timeout=10)
+
+    def status(self):
+        return (StatusStore(Path(self.tmp.name)).read(GUID) or {}).get("status")
+
+    def test_full_turn_lifecycle(self):
+        steps = [("SessionStart", "idle"), ("UserPromptSubmit", "working"), ("PreToolUse", "working"),
+                 ("PermissionRequest", "waiting"), ("PostToolUse", "working"), ("Stop", "idle"), ("SessionEnd", None)]
+        for event_name, expected in steps:
+            result = self.run_hook(json.dumps({"hook_event_name": event_name, "cwd": "/p/pawpy", "tool_name": "Bash"}))
+            with self.subTest(event=event_name):
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+                self.assertEqual(self.status(), expected)
+
+    def test_bad_input_exits_cleanly_and_writes_nothing(self):
+        for stdin in ("", "not json", "[1, 2]", "null"):
+            with self.subTest(stdin=stdin):
+                result = self.run_hook(stdin)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_unwritable_status_dir_exits_cleanly(self):
+        blocker = Path(self.tmp.name) / "a-file"
+        blocker.write_text("")
+        result = self.run_hook('{"hook_event_name": "Stop"}', dict(self.env, **{DIR_ENV: str(blocker / "status")}))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

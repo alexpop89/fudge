@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fudge</title>
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="live.css">
+</head>
+<body>
+  <main>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <p id="empty" class="empty" hidden>No Claude sessions running.</p>
+    <section id="needs" class="needs" aria-labelledby="needs-header" hidden>
+      <h2 id="needs-header" class="needs-header">Needs you <span id="needs-count" class="count"></span></h2>
+      <ul id="needs-list" class="sessions" aria-label="Sessions waiting on you"></ul>
+    </section>
+    <section id="finished" class="needs finished" aria-labelledby="finished-header" hidden>
+      <h2 id="finished-header" class="needs-header">Finished <span id="finished-count" class="count"></span></h2>
+      <ul id="finished-list" class="sessions" aria-label="Sessions that finished while you were away"></ul>
+    </section>
+    <ul id="projects" class="projects" aria-label="Claude sessions grouped by project"></ul>
+    <section id="older" class="older" aria-labelledby="older-header">
+      <button id="older-header" class="project-header older-header" aria-expanded="true" aria-controls="older-body">
+        <span class="chevron" aria-hidden="true">›</span>
+        <span class="project-label">Older conversations</span>
+        <span id="older-count" class="count"></span>
+      </button>
+      <div id="older-body" class="older-body">
+        <input id="older-search" class="older-search" type="search" aria-label="Search older conversations"
+               placeholder="Search" autocomplete="off" spellcheck="false">
+        <p id="older-message" class="older-message" role="status" hidden></p>
+        <p id="older-empty" class="older-note" hidden></p>
+        <ul id="older-list" class="sessions" aria-label="Older conversations"></ul>
+        <p id="older-cap" class="older-note" hidden></p>
+      </div>
+    </section>
+  </main>
+  <footer id="usage" class="usage" aria-label="Plan usage" hidden></footer>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

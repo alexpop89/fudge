@@ -1,0 +1,103 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from claude_projects.history_index import HistoryIndex
+from claude_projects.transcripts import Conversation
+
+A = "aaaaaaaa-0000-4000-8000-000000000001"
+B = "bbbbbbbb-0000-4000-8000-000000000002"
+
+
+class CountingReader:
+    """Reads the file text as the title; None for files that say 'skip'."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, path):
+        self.calls.append(Path(path).name)
+        text = Path(path).read_text()
+        return None if text == "skip" else Conversation(Path(path).stem, "/p", text, "")
+
+
+class HistoryIndexTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir, self.reader = Path(self.tmp.name), CountingReader()
+        self.index = HistoryIndex(self.dir, self.reader)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, session_id, text="t", folder="proj", name=None):
+        path = self.dir / folder / (name or f"{session_id}.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def titles(self):
+        return sorted(conversation.title for conversation, _ in self.index.entries())
+
+    def test_lists_conversations_with_their_mtime(self):
+        path = self.put(A)
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        [(conversation, mtime)] = self.index.entries()
+        self.assertEqual((conversation.session_id, mtime), (A, 1_700_000_000))
+
+    def test_unchanged_files_are_not_read_again(self):
+        self.put(A)
+        self.index.entries()
+        self.index.entries()
+        self.assertEqual(self.reader.calls, [f"{A}.jsonl"])
+
+    def test_a_touched_or_resized_file_is_read_again(self):
+        path = self.put(A, "old")
+        self.index.entries()
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+        self.assertEqual(self.titles(), ["old"])
+        path.write_text("a longer title")
+        self.assertEqual(self.titles(), ["a longer title"])
+        self.assertEqual(len(self.reader.calls), 3)
+
+    def test_deleted_files_are_dropped(self):
+        path = self.put(A)
+        self.put(B)
+        self.assertEqual(len(self.index.entries()), 2)
+        path.unlink()
+        self.assertEqual([c.session_id for c, _ in self.index.entries()], [B])
+        self.assertIsNone(self.index.find(A))
+
+    def test_only_uuid_named_files_one_folder_deep(self):
+        self.put(A, name="notes.jsonl")
+        self.put(A, name=f"{A}.txt")
+        self.put(A, folder=f"proj/{B}/subagents")
+        self.put(A, folder="", name=f"{B}.jsonl")
+        self.assertEqual(self.index.entries(), [])
+        self.assertEqual(self.reader.calls, [])
+
+    def test_excluded_files_are_cached_too(self):
+        self.put(A, "skip")
+        self.assertEqual((self.index.entries(), self.index.entries()), ([], []))
+        self.assertEqual(self.reader.calls, [f"{A}.jsonl"])
+        self.assertIsNone(self.index.find(A))
+
+    def test_find_returns_the_entry_or_none(self):
+        self.put(A)
+        self.assertEqual(self.index.find(A)[0].session_id, A)
+        self.assertIsNone(self.index.find(B))
+
+    def test_the_newest_file_wins_when_an_id_appears_in_two_folders(self):
+        old, new = self.put(A, "old", folder="one"), self.put(A, "new", folder="two")
+        os.utime(old, (1_600_000_000, 1_600_000_000))
+        os.utime(new, (1_700_000_000, 1_700_000_000))
+        self.assertEqual(self.titles(), ["new"])
+        self.assertEqual(self.index.find(A)[0].title, "new")
+
+    def test_a_missing_directory_is_empty(self):
+        self.assertEqual(HistoryIndex(self.dir / "nope", self.reader).entries(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

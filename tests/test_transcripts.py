@@ -1,0 +1,138 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from claude_projects.transcripts import Conversation, is_session_id, read_conversation, user_prompts
+from tests.support import cli_user, write_transcript
+
+SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
+
+
+class ReadConversationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, records):
+        return read_conversation(write_transcript(self.dir, SID, records))
+
+    def test_reads_id_cwd_prompt_and_title(self):
+        found = self.read([cli_user("fix the sleep log"), {"type": "ai-title", "aiTitle": "pawpy sleep fix"}])
+        self.assertEqual(found, Conversation(SID, "/Users/me/p/pawpy", "pawpy sleep fix", "fix the sleep log", False, "pawpy sleep fix"))
+
+    def test_custom_title_beats_ai_title_beats_prompt(self):
+        ai = {"type": "ai-title", "aiTitle": "ai"}
+        custom = {"type": "custom-title", "customTitle": "mine"}
+        self.assertEqual(self.read([cli_user("p"), ai, custom]).title, "mine")
+        self.assertEqual(self.read([cli_user("p"), custom, ai]).title, "mine")
+        self.assertEqual(self.read([cli_user("p"), ai]).title, "ai")
+        self.assertEqual(self.read([cli_user("p")]).title, "p")
+
+    def test_named_only_when_the_user_or_rename_gave_it_a_title(self):
+        self.assertTrue(self.read([cli_user("p"), {"type": "custom-title", "customTitle": "mine"}]).named)
+        self.assertFalse(self.read([cli_user("p"), {"type": "ai-title", "aiTitle": "ai"}]).named)
+        self.assertFalse(self.read([cli_user("p"), {"type": "custom-title", "customTitle": "  "}]).named)
+
+    def test_keeps_the_tab_title_apart_from_the_title(self):
+        records = [cli_user("p"), {"type": "ai-title", "aiTitle": "Tab title"}, {"type": "custom-title", "customTitle": "mine"}]
+        self.assertEqual((self.read(records).title, self.read(records).ai_title), ("mine", "Tab title"))
+        self.assertEqual(self.read([cli_user("p")]).ai_title, "")
+
+    def test_user_prompts_lists_what_the_user_typed_in_order(self):
+        tool_result = cli_user([{"type": "tool_result", "content": "ok"}])
+        records = [cli_user("first ask"), tool_result, cli_user("<command-name>/clear</command-name>"),
+                   cli_user("meta", isMeta=True), {"type": "assistant", "message": {"content": "reply"}}, cli_user("second ask")]
+        self.assertEqual(user_prompts(write_transcript(self.dir, SID, records)), ["first ask", "second ask"])
+
+    def test_user_prompts_of_a_missing_file_is_empty(self):
+        self.assertEqual(user_prompts(self.dir / "missing.jsonl"), [])
+
+    def test_the_last_title_of_each_kind_wins(self):
+        records = [cli_user("p"), {"type": "ai-title", "aiTitle": "first"}, {"type": "ai-title", "aiTitle": "second"}]
+        self.assertEqual(self.read(records).title, "second")
+
+    def test_blank_titles_are_ignored(self):
+        records = [cli_user("p"), {"type": "ai-title", "aiTitle": "kept"}, {"type": "ai-title", "aiTitle": "  "},
+                   {"type": "custom-title", "customTitle": 7}]
+        self.assertEqual(self.read(records).title, "kept")
+
+    def test_long_prompt_is_truncated_in_the_title_and_the_prompt(self):
+        found = self.read([cli_user("x" * 300)])
+        self.assertEqual((len(found.title), len(found.prompt)), (80, 200))
+
+    def test_no_prompt_and_no_title_is_untitled(self):
+        found = self.read([cli_user("<command-name>/clear</command-name>")])
+        self.assertEqual((found.title, found.prompt), ("Untitled conversation", ""))
+
+    def test_sdk_entrypoints_are_excluded(self):
+        for entrypoint in ("sdk-cli", "sdk-ts", None):
+            with self.subTest(entrypoint=entrypoint):
+                self.assertIsNone(self.read([cli_user("p", entrypoint=entrypoint)]))
+
+    def test_no_user_record_is_excluded(self):
+        self.assertIsNone(self.read([{"type": "ai-title", "aiTitle": "t"}]))
+
+    def test_missing_or_relative_cwd_is_excluded(self):
+        for cwd in (None, "", "relative/dir", 5):
+            with self.subTest(cwd=cwd):
+                self.assertIsNone(self.read([cli_user("p", cwd=cwd)]))
+
+    def test_meta_and_command_wrapper_records_are_skipped_for_the_prompt(self):
+        records = [cli_user("<local-command-caveat>x</local-command-caveat>", isMeta=True),
+                   cli_user("caveat that is not flagged", isMeta=True),
+                   cli_user("  <command-name>/model</command-name>"), cli_user("  the real\n\n prompt  ")]
+        self.assertEqual(self.read(records).prompt, "the real prompt")
+
+    def test_list_content_uses_the_first_text_block(self):
+        content = [{"type": "tool_result", "content": "x"}, {"type": "text", "text": "from a block"}]
+        self.assertEqual(self.read([cli_user(content)]).prompt, "from a block")
+
+    def test_user_records_without_text_are_skipped(self):
+        records = [cli_user([{"type": "tool_result", "content": "x"}]), cli_user(None), cli_user(7), cli_user("later")]
+        self.assertEqual(self.read(records).prompt, "later")
+
+    def test_a_non_object_message_is_skipped(self):
+        records = [cli_user("x", message="plain string"), cli_user("x", message=None), cli_user("later")]
+        self.assertEqual(self.read(records).prompt, "later")
+
+    def test_corrupt_lines_are_skipped(self):
+        found = self.read(['{"type":"user", broken', cli_user("p"), '{"type":"ai-title", oops', "[1,2]"])
+        self.assertEqual(found.prompt, "p")
+
+    def test_absurdly_nested_json_is_skipped(self):
+        found = self.read(["[" * 200000 + '"type":"user"', cli_user("p")])
+        self.assertEqual(found.prompt, "p")
+
+    def test_a_nested_user_type_is_not_a_user_record(self):
+        nested = {"type": "attachment", "attachment": {"type": "user", "entrypoint": "sdk-cli"}}
+        self.assertEqual(self.read([nested, cli_user("p")]).prompt, "p")
+
+    def test_quoted_user_json_in_text_is_not_a_user_record(self):
+        quoted = {"type": "assistant", "message": {"content": '{"type":"user","entrypoint":"sdk-cli"}'}}
+        self.assertEqual(self.read([cli_user("p"), quoted]).title, "p")
+
+    def test_unreadable_path_is_none(self):
+        self.assertIsNone(read_conversation(self.dir / "missing.jsonl"))
+        self.assertIsNone(read_conversation(self.dir))
+
+    def test_invalid_utf8_does_not_break_the_read(self):
+        path = self.dir / f"{SID}.jsonl"
+        path.write_bytes(b'\xff\xfe junk\n{"type":"user","entrypoint":"cli","cwd":"/a","message":{"content":"ok"}}\n')
+        self.assertEqual(read_conversation(path).prompt, "ok")
+
+
+class IsSessionIdTest(unittest.TestCase):
+    def test_accepts_a_lowercase_uuid(self):
+        self.assertTrue(is_session_id(SID))
+
+    def test_rejects_everything_else(self):
+        for text in (SID.upper(), "../x", "", SID + "\n", SID[:-1], "x" * 36, None, 5, SID + "/.."):
+            with self.subTest(text=text):
+                self.assertFalse(is_session_id(text))
+
+
+if __name__ == "__main__":
+    unittest.main()
