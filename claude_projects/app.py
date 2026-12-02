@@ -25,6 +25,7 @@ from .iterm_terminal import ItermTerminal
 from .labels import CwdLabeller, ProjectLabels
 from .projects import ProjectResolver
 from .renamer import SessionRenamer
+from .self_update import ensure_hooks, keep_current
 from .resumer import Resumer
 from .session_namer import ConversationNamer
 from .server import PanelServer
@@ -165,10 +166,12 @@ async def _start_server(services: Services):
 async def main(connection: iterm2.Connection) -> None:
     app, done = await iterm2.async_get_app(connection), DoneTracker()
     services = build_services(app, connection, done)
+    await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
     warming = asyncio.create_task(_warm_history(services))  # noqa: F841 - keep a reference until we exit
     namer = AutoNamer(ClaudeRegistry(), ItermTerminal(app), ConversationNamer(HistoryIndex()))
     watchers = Watchers(done, _focused(app), TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer)
     watching = asyncio.create_task(_watch(services, watchers))  # noqa: F841 - keep a reference until we exit
     server, url = await _start_server(services)
+    updating = asyncio.create_task(keep_current(server))  # noqa: F841 - keep a reference until we exit
     await iterm2.tool.async_register_web_view_tool(connection, TOOL_NAME, TOOL_ID, False, url)
     await server.serve_forever()

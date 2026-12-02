@@ -3,5 +3,6 @@ __pycache__/
 .DS_Store
 
 # local working files
+.auto-update
 .claude/
 docs/plans/

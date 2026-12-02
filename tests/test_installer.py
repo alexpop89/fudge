@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.installer import EVENTS, HOOK_COMMAND, INSTALL_DIR, SHIM, add_hooks, remove_hooks, update_settings
+from claude_projects.installer import (EVENTS, HOOK_COMMAND, INSTALL_DIR, SHIM, add_hooks, missing_events, remove_hooks,
+                                       update_settings)
 
 OURS = "/usr/bin/python3 /x/record_status.py"
 ITERM = "/Users/me/.config/iterm2/cc-status"
@@ -31,6 +32,12 @@ class AddHooksTest(unittest.TestCase):
 
     def test_listens_for_subagents_starting_and_stopping(self):
         self.assertLessEqual({"SubagentStart", "SubagentStop"}, set(EVENTS))
+
+    def test_reports_which_events_still_lack_our_hook(self):
+        settings = add_hooks(iterm_settings(), OURS)
+        settings["hooks"]["SubagentStop"] = []
+        self.assertEqual(missing_events(settings, OURS), ["SubagentStop"])
+        self.assertEqual(missing_events(add_hooks(settings, OURS), OURS), [])
 
     def test_works_on_empty_settings(self):
         self.assertEqual(set(add_hooks({}, OURS)["hooks"]), set(EVENTS))

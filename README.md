@@ -85,6 +85,18 @@ If you'd like notifications, allow them for iTerm2 in **System Settings > Notifi
 
 This removes the hook from `~/.claude/settings.json` (keeping a backup) and deletes the iTerm2 launcher. Then delete the folder.
 
+## Updates
+
+Fudge can keep itself up to date. Turn it on by creating an empty `.auto-update` file in the install folder:
+
+```sh
+touch ~/.config/fudge/.auto-update
+```
+
+Every two minutes it then checks GitHub, and when there's something new it fast-forwards the folder and restarts itself. An open panel reconnects and reloads on its own. It never touches a folder that has uncommitted edits or commits you haven't pushed. It's off until you turn it on, because it runs whatever gets pushed to this repository.
+
+Without it, update with `git pull` in the install folder. Fudge notices the new code and restarts itself within two minutes.
+
 ## Privacy and what it touches
 
 Everything stays on your Mac.

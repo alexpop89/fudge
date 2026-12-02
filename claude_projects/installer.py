@@ -36,6 +36,12 @@ def add_hooks(settings: dict, command: str) -> dict:
     return settings
 
 
+def missing_events(settings: dict, command: str) -> List[str]:
+    """Events our hook isn't registered for yet; an update that adds an event shows up here."""
+    hooks = settings.get("hooks", {}) if isinstance(settings.get("hooks"), dict) else {}
+    return [event for event in EVENTS if not _has_command(hooks.get(event, []), command)]
+
+
 def remove_hooks(settings: dict, command: str) -> dict:
     hooks = settings.get("hooks", {})
     for event, groups in list(hooks.items()):
