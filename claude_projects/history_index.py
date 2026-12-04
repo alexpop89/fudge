@@ -17,6 +17,7 @@ class _Cached(NamedTuple):
     stamp: Tuple[int, int]  # (st_mtime_ns, st_size)
     conversation: Optional[Conversation]  # None: unreadable or not an interactive conversation
     mtime: float
+    linked: bool  # a link to a transcript filed under another project's folder
 
 
 class HistoryIndex:
@@ -36,13 +37,14 @@ class HistoryIndex:
             return self._newest().get(session_id)
 
     def _newest(self) -> Dict[str, Found]:
-        """One entry per session id; a session copied into two folders keeps its most recently touched file."""
-        newest: Dict[str, Found] = {}
+        """One entry per session id: a session copied into two folders keeps its most recently touched file, and a
+        session linked into a second folder keeps the link, which is newer: it was put there to move the session."""
+        newest: Dict[str, Tuple[Found, Tuple[float, bool]]] = {}
         for cached in self._refresh().values():
-            conversation = cached.conversation
-            if conversation and cached.mtime >= newest.get(conversation.session_id, (None, -1.0))[1]:
-                newest[conversation.session_id] = (conversation, cached.mtime)
-        return newest
+            conversation, rank = cached.conversation, (cached.mtime, cached.linked)
+            if conversation and rank >= newest.get(conversation.session_id, (None, (-1.0, False)))[1]:
+                newest[conversation.session_id] = ((conversation, cached.mtime), rank)
+        return {session_id: found for session_id, (found, _) in newest.items()}
 
     def _refresh(self) -> Dict[Path, _Cached]:
         fresh = {path: self._cached(path) for path in self._paths()}
@@ -62,7 +64,7 @@ class HistoryIndex:
             return None
         stamp = (info.st_mtime_ns, info.st_size)
         known = self._cache.get(path)
-        return known if known and known.stamp == stamp else _Cached(stamp, self._reader(path), info.st_mtime)
+        return known if known and known.stamp == stamp else _Cached(stamp, self._reader(path), info.st_mtime, path.is_symlink())
 
 
 class TranscriptCache:

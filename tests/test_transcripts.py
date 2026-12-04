@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from claude_projects.transcripts import Conversation, is_session_id, read_conversation, read_conversation_fast, user_prompts
-from tests.support import cli_user, write_transcript
+from tests.support import cli_user, folder_name, write_transcript
 
 SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
 
@@ -15,6 +15,11 @@ class ReadConversationTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def folder(self, relative):
+        path = self.dir / "disk" / relative
+        path.mkdir(parents=True)
+        return path
 
     def read(self, records):
         return read_conversation(write_transcript(self.dir, SID, records))
@@ -52,6 +57,29 @@ class ReadConversationTest(unittest.TestCase):
         path = write_transcript(self.dir, SID, [cli_user("first ask")] + middle + [{"type": "ai-title", "aiTitle": "latest title"}])
         found = read_conversation_fast(path, limit=4096, head=1024, tail=1024)
         self.assertEqual((found.prompt, found.title), ("first ask", "latest title"))
+
+    def test_the_folder_is_where_claude_was_started_though_the_shell_moved_below_it(self):
+        home = self.folder("home")
+        notes = str(home / ".claude" / "notes")
+        records = [cli_user("p", cwd=str(home)), {"type": "assistant", "message": {"content": "x" * 4000}},
+                   cli_user("q", cwd=notes), {"type": "attachment", "cwd": notes}]
+        path = write_transcript(self.dir, SID, records, project=folder_name(home))
+        self.assertEqual(read_conversation(path).cwd, str(home))
+        self.assertEqual(read_conversation_fast(path, limit=1024, head=8, tail=1024).cwd, str(home))
+
+    def test_a_conversation_moved_into_a_project_is_filed_under_that_project(self):
+        home, app = self.folder("home"), self.folder("home/work/app")
+        records = [cli_user("p", cwd=str(home)), cli_user("q", cwd=str(app)), {"type": "attachment", "cwd": str(app / "src")}]
+        self.assertEqual(read_conversation(write_transcript(self.dir, SID, records, project=folder_name(app))).cwd, str(app))
+
+    def test_a_start_folder_that_is_gone_gives_way_to_the_first_prompts(self):
+        home = self.folder("home")
+        records = [cli_user("p", cwd=str(home)), {"type": "attachment", "cwd": str(home / "worktree")}]
+        self.assertEqual(read_conversation(write_transcript(self.dir, SID, records, project=folder_name(home / "worktree"))).cwd, str(home))
+
+    def test_the_first_prompts_folder_when_no_folder_matches_the_transcripts(self):
+        records = [cli_user("p", cwd="/Users/me/p/pawpy"), {"type": "attachment", "cwd": "/elsewhere"}]
+        self.assertEqual(read_conversation(write_transcript(self.dir, SID, records, project="-shortened-1a2b")).cwd, "/Users/me/p/pawpy")
 
     def test_fast_read_of_a_small_file_is_the_full_read(self):
         path = write_transcript(self.dir, SID, [cli_user("p"), {"type": "custom-title", "customTitle": "mine"}])

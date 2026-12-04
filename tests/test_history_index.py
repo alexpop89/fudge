@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 
 from claude_projects.history_index import HistoryIndex
+from claude_projects.pane_snapshot import DirectTranscripts
 from claude_projects.transcripts import Conversation
+from tests.support import cli_user, folder_name, write_transcript
 
 A = "aaaaaaaa-0000-4000-8000-000000000001"
 B = "bbbbbbbb-0000-4000-8000-000000000002"
@@ -94,6 +96,19 @@ class HistoryIndexTest(unittest.TestCase):
         os.utime(new, (1_700_000_000, 1_700_000_000))
         self.assertEqual(self.titles(), ["new"])
         self.assertEqual(self.index.find(A)[0].title, "new")
+
+    def test_a_conversation_linked_into_another_project_is_listed_from_the_link(self):
+        disk = tempfile.TemporaryDirectory()
+        self.addCleanup(disk.cleanup)
+        one, two = Path(disk.name) / "one", Path(disk.name) / "two"
+        one.mkdir(), two.mkdir()
+        for session_id, started, moved in ((A, one, two), (B, two, one)):  # both ways, whatever order folders list in
+            real = write_transcript(self.dir, session_id, [cli_user("p", cwd=str(started)), cli_user("q", cwd=str(moved))], project=folder_name(started))
+            (self.dir / folder_name(moved)).mkdir(exist_ok=True)
+            (self.dir / folder_name(moved) / real.name).symlink_to(real)
+        for session_id, moved in ((A, two), (B, one)):
+            self.assertEqual(HistoryIndex(self.dir).find(session_id)[0].cwd, str(moved))
+            self.assertEqual(DirectTranscripts(self.dir).get(session_id)[0].cwd, str(moved))
 
     def test_a_missing_directory_is_empty(self):
         self.assertEqual(HistoryIndex(self.dir / "nope", self.reader).entries(), [])

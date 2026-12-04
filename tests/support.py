@@ -1,6 +1,7 @@
 """Shared test doubles for iTerm2 objects, Claude's registry, and a minimal async HTTP client."""
 import asyncio
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -160,6 +161,11 @@ def cli_user(text="hello", **fields):
     """A first user record as Claude Code's interactive CLI writes it."""
     record = {"type": "user", "entrypoint": "cli", "cwd": "/Users/me/p/pawpy", "message": {"role": "user", "content": text}}
     return dict(record, **fields)
+
+
+def folder_name(path):
+    """The transcript folder Claude Code files a conversation started in `path` under."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
 def write_transcript(directory, session_id, records, project="-Users-me-p-pawpy"):

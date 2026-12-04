@@ -8,18 +8,20 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Optional
+from pathlib import PurePath
+from typing import Iterable, List, Optional, Tuple
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TITLE_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle"}
-_USER_MARK, _TITLE_MARKS = '"type":"user"', ('"type":"custom-title"', '"type":"ai-title"')
+_USER_MARK, _TITLE_MARKS, _CWD_MARK = '"type":"user"', ('"type":"custom-title"', '"type":"ai-title"'), '"cwd":'
+_NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")  # how Claude Code turns the folder it was started in into a transcript folder name
 _PROMPT_CHARS, _TITLE_CHARS, UNTITLED = 200, 80, "Untitled conversation"
 
 
 @dataclass(frozen=True)
 class Conversation:
     session_id: str
-    cwd: str
+    cwd: str  # the folder Claude was started in, where resuming it belongs
     title: str
     prompt: str
     named: bool = False  # it has a custom title, from the user or from /rename
@@ -37,7 +39,7 @@ def read_conversation(path) -> Optional[Conversation]:
             scan = _Scan.of(lines)
     except OSError:
         return None
-    return scan.conversation(os.path.splitext(os.path.basename(path))[0])
+    return scan.conversation(*_named(path))
 
 
 def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = 1 << 20) -> Optional[Conversation]:
@@ -54,7 +56,12 @@ def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, ta
     except OSError:
         return None
     lines = start.decode("utf-8", "replace").splitlines()[:-1] + end.decode("utf-8", "replace").splitlines()[1:]
-    return _Scan.of(lines).conversation(os.path.splitext(os.path.basename(path))[0])
+    return _Scan.of(lines).conversation(*_named(path))
+
+
+def _named(path) -> Tuple[str, str]:
+    """The session id and the name of the folder Claude filed it under: <folder>/<session id>.jsonl."""
+    return os.path.splitext(os.path.basename(path))[0], os.path.basename(os.path.dirname(path))
 
 
 def user_prompts(path) -> List[str]:
@@ -69,12 +76,13 @@ def user_prompts(path) -> List[str]:
 
 class _Scan:
     def __init__(self):
-        self.user, self.prompt, self.titles = None, "", {}
+        self.user, self.prompt, self.titles, self.last = None, "", {}, ""
 
     @classmethod
     def of(cls, lines: Iterable[str]) -> "_Scan":
         scan = cls()
         for line in lines:
+            scan.last = line if _CWD_MARK in line else scan.last
             record = _record(line, scan.wants_user())
             if record is not None and not scan.take(record):
                 break
@@ -99,12 +107,22 @@ class _Scan:
         self.prompt = self.prompt or _prompt_of(record)
         return True
 
-    def conversation(self, session_id: str) -> Optional[Conversation]:
+    def conversation(self, session_id: str, folder: str) -> Optional[Conversation]:
         if self.user is None or not _listable(self.user):
             return None
         title = self.titles.get("custom-title") or self.titles.get("ai-title") or self.prompt[:_TITLE_CHARS]
         named, ai_title = bool(self.titles.get("custom-title")), self.titles.get("ai-title", "")
-        return Conversation(session_id, self.user["cwd"], title.strip() or UNTITLED, self.prompt, named, ai_title)
+        return Conversation(session_id, self._started_in(folder), title.strip() or UNTITLED, self.prompt, named, ai_title)
+
+    def _started_in(self, folder: str) -> str:
+        """Records carry the shell's folder, which moves below the one Claude was started in, and the transcript's
+        folder is named after that start folder: so it is the latest record's folder, or the first prompt's, or one
+        above either, that matches. A conversation moved to another project matches through its newest folder.
+        The first prompt's folder when nothing matches (Claude shortens very long folder names) or the match is gone
+        (a worktree removed since), so resuming it still has somewhere to start."""
+        cwds = [cwd for cwd in (_cwd_of(self.last), self.user["cwd"]) if cwd]
+        found = (str(path) for cwd in cwds for path in (PurePath(cwd), *PurePath(cwd).parents))
+        return next((path for path in found if _NOT_ALNUM.sub("-", path) == folder and os.path.isdir(path)), self.user["cwd"])
 
 
 def _record(line: str, wants_user: bool) -> Optional[dict]:
@@ -115,6 +133,14 @@ def _record(line: str, wants_user: bool) -> Optional[dict]:
     except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def _cwd_of(line: str) -> Optional[str]:
+    try:
+        cwd = json.loads(line).get("cwd") if line else None
+    except (ValueError, RecursionError, AttributeError):
+        return None
+    return cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
 
 
 def _listable(user: dict) -> bool:

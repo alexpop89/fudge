@@ -40,7 +40,8 @@ class DirectTranscripts:
         self._projects, self._reader = Path(projects), reader
 
     def get(self, session_id: str) -> Optional[Found]:
-        paths = sorted(self._projects.glob(f"*/{session_id}.jsonl"), key=lambda path: path.stat().st_mtime)
+        # the newest file, and a link over the file it points at, as HistoryIndex chooses
+        paths = sorted(self._projects.glob(f"*/{session_id}.jsonl"), key=lambda path: (path.stat().st_mtime, path.is_symlink()))
         conversation = self._reader(paths[-1]) if paths else None
         return (conversation, paths[-1].stat().st_mtime) if conversation else None
 
