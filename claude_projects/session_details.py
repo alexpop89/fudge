@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from .claude_registry import panel_status, user_name
-from .events import UNKNOWN
+from .events import DONE, IDLE, UNKNOWN
 from .subagents import running_agents
 
 
@@ -21,20 +21,23 @@ class Details:
 
 class DetailsLookup:
     """Claude's live registry wins; hook status files cover sessions the registry doesn't describe.
-    done: status_for(session_id, status) turns idle into done for sessions you have not looked at yet."""
+    seen: last_seen(conversation_id) -> epoch seconds; idle since after that means done (finished, not seen yet)."""
 
-    def __init__(self, store, registry, done):
-        self._store, self._registry, self._done = store, registry, done
+    def __init__(self, store, registry, seen):
+        self._store, self._registry, self._seen = store, registry, seen
 
     def details_for(self, snapshot) -> Details:
         entry = self._registry.entry_for_pid(snapshot.pid)
         record = self._store.read(snapshot.session_id) or {}
         status, since = _status(entry, record)
-        status = self._done.status_for(snapshot.session_id, status)
+        conversation = _text(entry.get("sessionId")) or _text(record.get("claude_session_id"))
+        status = DONE if self._finished(status, since, conversation) else status
         project_dir = _text(entry.get("cwd")) or record.get("project_dir") or snapshot.cwd
         agents = tuple(running_agents(self._store.child(snapshot.session_id)))
-        conversation = _text(entry.get("sessionId")) or _text(record.get("claude_session_id"))
         return Details(user_name(entry) or snapshot.name, status, project_dir, since, agents, conversation)
+
+    def _finished(self, status: str, since: Optional[float], conversation: str) -> bool:
+        return status == IDLE and bool(conversation) and since is not None and since > self._seen.last_seen(conversation)
 
 
 def _status(entry: dict, record: dict) -> Tuple[str, Optional[float]]:

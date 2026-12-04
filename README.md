@@ -77,6 +77,56 @@ Fudge uses only the Python standard library and iTerm2's own Python package. The
 
 If you'd like notifications, allow them for iTerm2 in **System Settings > Notifications**.
 
+## Inside Claude Code
+
+Fudge also comes as a Claude Code plugin: a pane beside the chat, in whatever terminal Claude runs in. Install it once, at the prompt of any Claude Code session:
+
+```
+/plugin install fudge --marketplace alexpop89/fudge
+```
+
+Answer `y` to add the marketplace and pick the user scope, so it loads in every session. Then type `/fudge` to open Fudge, or `/fudge settings` to go straight to its settings. A new tab's first Claude session opens it by itself. Claude Code only draws a pane nobody asked for once the terminal is at least 144 columns wide; narrower, it waits until you type `/fudge`. The ✕ at its top left closes it.
+
+In a split tab you get one Fudge, not one per split, and it lives in the rightmost split running Claude (the bottommost, with Side on Bottom). It moves there whenever the tab's line-up changes: a Claude session starts in one of its splits, or the split showing Fudge closes. In between, typing `/fudge` in another split moves it there, and its ✕ closes it until the next Claude session starts in that tab. The conversation in the split you're in is marked in the list with a bar at its left edge and its name in bold. Every session also shows a line above its prompt when another session needs you or has finished, and clicking it takes you there.
+
+All of that needs the terminal to say which tab and split a session is in. tmux and WezTerm say it themselves, and so does iTerm2 while the Fudge iTerm2 panel runs (tmux wins inside another terminal, since the splits are then tmux's). Terminal.app has no splits, so each session is its own tab. Ghostty, Warp and VS Code have no way to ask: there every new session opens Fudge and none hands it on.
+
+Which split you're in comes from the terminal itself: most terminals tell the program in a split when it gains or loses focus (tmux does with `set -g focus-events on`), so the marked conversation follows your clicks at once. Where a terminal doesn't, Fudge falls back to the tab's active split, or to the conversation it sits in.
+
+Fudge updates the moment something changes: a session starts waiting on you, finishes or starts a background agent, a split takes Fudge over, or your plan usage moves. Only the Fudge in the tab you're looking at does any work; Fudges in other tabs sit idle, with nothing running and nothing redrawn, and catch up the moment you switch to them. On top of that, the Fudge in front checks every `poll_seconds` to keep its ages current and catch anything it wasn't told about. In a terminal that doesn't report focus, every Fudge keeps up all the time.
+
+The list scrolls under the plan usage, which stays on the bottom rows.
+
+Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`.
+
+Where Fudge shows is up to its Side setting. Right, the default, is the pane, and Claude Code decides where that sits: beside the chat in its fullscreen layout once the window is at least 110 columns wide, otherwise above the prompt. A plugin can't move it. Bottom puts Fudge's list in the band right above the prompt instead, at any width, in place of its one-line news.
+
+Its settings are behind **⚙ Settings** at the top right of Fudge: click a side, or type a number and press Enter. They're also in `/config`, with the plugin's other options:
+
+| Option | Default | What it does |
+|---|---|---|
+| `side` | right | Right: the pane. Bottom: the list in the band above the prompt. |
+| `older_refresh_seconds` | 60 (at least 5) | While Older conversations is open, how old its list may get before Fudge reads your transcripts again. |
+| `older_timeout_seconds` | 30 (at least 1) | How long one read of your history may run before Fudge gives up and says so. |
+| `poll_seconds` | 10 (at least 1) | How often the Fudge in the tab you're looking at checks for anything it wasn't told about, and brings its ages up to date. Changes Fudge is told about show at once. |
+| `terminal_query_seconds` | 2 (at least 0.5) | How long Fudge waits for tmux or WezTerm to say which tab and split a session is in. |
+
+## In any terminal
+
+Fudge can also run inside the terminal itself, as a text panel in a pane next to your sessions. Split your terminal (in iTerm2, ⌘D) and run:
+
+```sh
+~/.config/fudge/fudge
+```
+
+It lists every Claude Code session on your Mac, whatever terminal it runs in, with Needs you, Finished, background agents, pins, Older conversations and usage, and it sends notifications through macOS. Keys: arrows to move, Enter to open (with the iTerm2 panel running, that switches to the session's tab, or opens a closed conversation in a new one), `p` to pin or unpin, `/` to search older conversations, `q` to quit. The mouse works too.
+
+Outside iTerm2 it can't switch you to a session's tab, rename sessions or colour tabs, so a few things work differently:
+
+- **Finished** clears when you select the session in the panel, because it can't see which tab you're looking at.
+- **Resume** copies the `claude --resume` command for you to paste into a terminal.
+- **Notifications** for sessions running in iTerm2 come from the iTerm2 panel when that's running, so you never get two.
+
 ## Uninstall
 
 ```sh
@@ -110,7 +160,7 @@ Everything stays on your Mac.
 ## Good to know
 
 - Fudge types into a terminal only to rename a session, and only when Claude is idle at an empty prompt, so it never interferes with a question or a half-written message.
-- Finished is held in memory: restarting the panel script clears it, and sessions that were already idle at startup aren't marked.
+- Finished is shared by every Fudge panel and survives restarts. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
 - If the panel ever says it can't reach the script, check **Scripts > Manage > Console** in iTerm2 for errors.
 
 ## Development

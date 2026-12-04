@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from claude_projects.claude_registry import ClaudeRegistry
-from claude_projects.done_tracker import DoneTracker
+from claude_projects.seen_store import SeenStore
 from claude_projects.history_index import HistoryIndex
 from claude_projects.history_view import HistoryView
 from claude_projects.hook import handle
@@ -67,7 +67,7 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         terminal = ItermTerminal(app)
         self.pins = PinStore(base / "pins.json")
         pinned = PinnedConversations(self.pins, HistoryIndex(self.projects), ProjectResolver(git_root=lambda cwd: None))
-        builder = ViewBuilder(DetailsLookup(self.store, registry, DoneTracker()), ProjectResolver(git_root=lambda cwd: None),
+        builder = ViewBuilder(DetailsLookup(self.store, registry, SeenStore(base / "seen")), ProjectResolver(git_root=lambda cwd: None),
                               pinned, home="/Users/me")
         renamer = SessionRenamer(terminal, registry, Timing(confirm_timeout=1.0, poll_interval=0.01))
         self.write_history()

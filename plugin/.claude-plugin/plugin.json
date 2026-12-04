@@ -1,0 +1,46 @@
+{
+  "name": "fudge",
+  "version": "0.3.0",
+  "description": "Every Claude Code session on your Mac in a pane beside the chat: what needs you, what finished, agents and plan usage",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "side": {
+      "type": "string",
+      "title": "Show Fudge on",
+      "description": "Right: the pane, which Claude Code docks beside the chat in fullscreen from 110 columns and puts above the prompt otherwise (a plugin can't choose). Bottom: Fudge's list in the band right above the prompt, always.",
+      "options": [
+        "right",
+        "bottom"
+      ],
+      "default": "right"
+    },
+    "older_refresh_seconds": {
+      "type": "number",
+      "title": "Older conversations refresh (seconds)",
+      "description": "While Older conversations is open in the pane, how old its list may get before Fudge reads your transcripts again. Each read takes a second or two on a big history.",
+      "default": 60,
+      "min": 5
+    },
+    "older_timeout_seconds": {
+      "type": "number",
+      "title": "Older conversations read limit (seconds)",
+      "description": "How long one read of your conversation history may run before Fudge gives up on it and says so in the pane.",
+      "default": 30,
+      "min": 1
+    },
+    "poll_seconds": {
+      "type": "number",
+      "title": "Safety-net check (seconds)",
+      "description": "Fudge updates the moment a session changes. On top of that, the Fudge in the tab you're looking at checks this often, to keep its ages current and catch anything it wasn't told about. Fudges in other tabs stay idle until you switch to them.",
+      "default": 10,
+      "min": 1
+    },
+    "terminal_query_seconds": {
+      "type": "number",
+      "title": "Terminal question limit (seconds)",
+      "description": "How long Fudge waits for tmux or WezTerm to say which tab and split a session is in, before it carries on as if the terminal can't say.",
+      "default": 2,
+      "min": 0.5
+    }
+  }
+}

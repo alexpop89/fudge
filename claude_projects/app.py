@@ -6,13 +6,12 @@ import logging
 import os
 import re
 import time
-from typing import Callable, NamedTuple, Optional
+from typing import Awaitable, Callable, NamedTuple, Optional
 
 import iterm2
 
 from .auto_namer import AutoNamer
 from .claude_registry import ClaudeRegistry
-from .done_tracker import DoneTracker
 from .events import DONE, WAITING
 from .history_index import HistoryIndex
 from .history_view import HistoryView
@@ -25,13 +24,15 @@ from .iterm_terminal import ItermTerminal
 from .labels import CwdLabeller, ProjectLabels
 from .projects import ProjectResolver
 from .renamer import SessionRenamer
+from .seen_store import SeenStore
 from .self_update import ensure_hooks, keep_current
 from .resumer import Resumer
 from .session_namer import ConversationNamer
 from .server import PanelServer
 from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
-from .tab_painter import TabPainter, statuses_of
+from .tab_layout import TabLayout, active_of, places_of, tabs_of
+from .tab_painter import TabPainter, conversations_of, statuses_of
 from .usage import UsageReader
 from .waiting_alerts import WaitingAlerts
 from .view_model import ViewBuilder
@@ -44,10 +45,10 @@ TAB_COLORS = {WAITING: iterm2.Color(214, 76, 62), DONE: iterm2.Color(60, 160, 90
 _TTY = re.compile(r"/dev/ttys[0-9]+")
 
 
-def build_services(app: iterm2.App, connection: iterm2.Connection, done: DoneTracker) -> Services:
+def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Services:
     registry, terminal, resolver = ClaudeRegistry(), ItermTerminal(app), ProjectResolver()
     index, pins = HistoryIndex(), PinStore()  # one transcript index for Older conversations and pins
-    details = DetailsLookup(StatusStore(default_dir(os.environ)), registry, done)
+    details = DetailsLookup(StatusStore(default_dir(os.environ)), registry, seen)
     builder = ViewBuilder(details, resolver, PinnedConversations(pins, index, resolver))
     history = _history_services(index, _open_conversations(app, registry), _tab_opener(app, connection))
     return Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, registry), *history, UsageReader(), pins)
@@ -123,11 +124,13 @@ def _tab_color(color: Optional[iterm2.Color]) -> iterm2.LocalWriteOnlyProfile:
 
 
 class Watchers(NamedTuple):
-    done: DoneTracker
+    seen: SeenStore
     focused: Callable[[], Optional[str]]
+    conversations: dict  # iTerm2 session id -> conversation, as of the last poll
     painter: TabPainter
     alerts: WaitingAlerts
     namer: AutoNamer
+    tabs: Callable[[], Awaitable[None]]  # records each session's tab, each split's place and each tab's active split
 
 
 async def _watch(services: Services, watchers: Watchers) -> None:
@@ -138,12 +141,17 @@ async def _watch(services: Services, watchers: Watchers) -> None:
 
 
 async def _tick(services: Services, watchers: Watchers) -> None:
+    focused = watchers.conversations.get(watchers.focused() or "")
+    if focused:  # marked before building, so a session finishing in front of you is never shown as Finished
+        watchers.seen.mark(focused)
     snapshots = await services.source.snapshots()
     state = await asyncio.to_thread(services.builder.build, snapshots)  # reads files and may run git
-    watchers.done.update(statuses_of(state), watchers.focused())
+    watchers.conversations.clear()
+    watchers.conversations.update(conversations_of(state))
     await _logged(watchers.painter.update(statuses_of(state)), "update tab colors")
     await _logged(watchers.alerts.update(state), "post notifications")
     await _logged(watchers.namer.tick(snapshots, time.time()), "name conversations")
+    await _logged(watchers.tabs(), "record which tab each session is in")
 
 
 async def _logged(job, what: str) -> None:
@@ -164,12 +172,14 @@ async def _start_server(services: Services):
 
 
 async def main(connection: iterm2.Connection) -> None:
-    app, done = await iterm2.async_get_app(connection), DoneTracker()
-    services = build_services(app, connection, done)
+    app, seen = await iterm2.async_get_app(connection), SeenStore()
+    services = build_services(app, connection, seen)
     await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
     warming = asyncio.create_task(_warm_history(services))  # noqa: F841 - keep a reference until we exit
     namer = AutoNamer(ClaudeRegistry(), ItermTerminal(app), ConversationNamer(HistoryIndex()))
-    watchers = Watchers(done, _focused(app), TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer)
+    layout = TabLayout()
+    watchers = Watchers(seen, _focused(app), {}, TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer,
+                        lambda: asyncio.to_thread(layout.save, tabs_of(app), places_of(app), active_of(app)))  # read here, written off the loop
     watching = asyncio.create_task(_watch(services, watchers))  # noqa: F841 - keep a reference until we exit
     server, url = await _start_server(services)
     updating = asyncio.create_task(keep_current(server))  # noqa: F841 - keep a reference until we exit

@@ -70,7 +70,7 @@ def build_routes(services: Services, assets: Dict[str, Asset]) -> Routes:
             return {"ok": False, "error": str(refusal)}
 
     async def history() -> dict:
-        return _unpinned(await asyncio.to_thread(services.history.build), services.pins.ids())
+        return unpinned(await asyncio.to_thread(services.history.build), services.pins.ids())
 
     async def pin(session_id: str, pinned: bool) -> None:
         services.pins.set(session_id, pinned)
@@ -78,7 +78,7 @@ def build_routes(services: Services, assets: Dict[str, Asset]) -> Routes:
     return Routes(assets, state, services.terminal.focus, rename, history, services.resumer.resume, pin)
 
 
-def _unpinned(history: dict, pinned) -> dict:
+def unpinned(history: dict, pinned) -> dict:
     """Pinned conversations live under their project, so Older conversations leaves them out."""
     # shortcut: pins beyond the listed 200 aren't subtracted from the total; filter in HistoryView if that matters.
     rows = [row for row in history["conversations"] if row["id"] not in pinned]

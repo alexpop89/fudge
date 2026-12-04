@@ -6,3 +6,6 @@ __pycache__/
 .auto-update
 .claude/
 docs/plans/
+
+# written by Claude Code when it loads the plugin
+plugin/.claude-plugin/types/

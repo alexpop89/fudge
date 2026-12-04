@@ -8,18 +8,20 @@ SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", "⌘1", pid=42)
 USER_ENTRY = {"status": "busy", "cwd": "/p/pawpy", "name": "pawpy general fixes", "nameSource": "user"}
 
 
-class FakeDone:
-    def __init__(self, done=()):
-        self.done = set(done)
+class FakeSeen:
+    """Every conversation was last seen at `at`."""
 
-    def status_for(self, session_id, status):
-        return "done" if status == "idle" and session_id in self.done else status
+    def __init__(self, at=0.0):
+        self.at = at
+
+    def last_seen(self, conversation_id):
+        return self.at
 
 
-def details(entry=None, record=None, snapshot=SNAPSHOT, agents=None, done=()):
+def details(entry=None, record=None, snapshot=SNAPSHOT, agents=None, seen_at=10**12):
     registry = FakeRegistry({42: entry} if entry is not None else {})
     store = FakeStore({"s1": record} if record else {}, {"s1": agents or {}})
-    return DetailsLookup(store, registry, FakeDone(done)).details_for(snapshot)
+    return DetailsLookup(store, registry, FakeSeen(seen_at)).details_for(snapshot)
 
 
 class DetailsLookupTest(unittest.TestCase):
@@ -59,9 +61,14 @@ class DetailsLookupTest(unittest.TestCase):
         self.assertIsNone(details(None, {"status": "waiting", "updated": True}).since)
         self.assertIsNone(details().since)
 
-    def test_an_idle_session_you_have_not_looked_at_is_done(self):
-        self.assertEqual(details(dict(USER_ENTRY, status="idle"), done={"s1"}).status, "done")
-        self.assertEqual(details(dict(USER_ENTRY, status="idle")).status, "idle")
+    def test_a_session_that_went_idle_after_you_last_saw_it_is_done(self):
+        idle = dict(USER_ENTRY, status="idle", sessionId="c-1", statusUpdatedAt=2_000_000)
+        self.assertEqual(details(idle, seen_at=1000.0).status, "done")
+        self.assertEqual(details(idle, seen_at=3000.0).status, "idle")
+
+    def test_only_an_idle_session_with_a_known_conversation_can_be_done(self):
+        self.assertEqual(details(dict(USER_ENTRY, sessionId="c-1", statusUpdatedAt=2_000_000), seen_at=0.0).status, "working")
+        self.assertEqual(details(dict(USER_ENTRY, status="idle", statusUpdatedAt=2_000_000), seen_at=0.0).status, "idle")
 
     def test_knows_which_conversation_the_session_holds(self):
         self.assertEqual(details(dict(USER_ENTRY, sessionId="c-registry"), {"claude_session_id": "c-hook"}).conversation_id, "c-registry")

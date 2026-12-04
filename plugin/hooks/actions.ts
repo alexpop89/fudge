@@ -1,0 +1,69 @@
+import { atom, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import { refreshOlder } from './history'
+import { show } from './place'
+import { copyResume, runFudge } from './run'
+import type { Side } from './settings'
+import { refresh } from './state'
+
+// What a click in the pane or the band does.
+
+// The engine lists the state each file touches, so each file declares the slots it uses (same key, same slot).
+const collapsed = atom({ plugin: 'fudge', key: 'collapsed' } as const, [], { shape: 'collapsed-1' })
+const settingsOpen = atom({ plugin: 'fudge', key: 'settingsOpen' } as const, false)
+
+type $ = EngineInterface
+
+export async function openSession($: $, conversation: string, status: string): Promise<void> {
+  if (status === 'done') await markSeen($, conversation) // seen everywhere, even where switching tabs isn't possible
+  const ran = await runFudge($, ['--focus', conversation])
+  if (ran?.exitCode !== 0) $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+}
+
+export async function openClosed($: $, id: string): Promise<void> {
+  const ran = await runFudge($, ['--open', id])
+  if (ran?.exitCode === 0) return void $.ui.toast('Opened in a new iTerm2 tab.')
+  if (ran?.exitCode === 2) return copyResume($, id) // no iTerm2 panel running to open it in
+  $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+}
+
+export async function markSeen($: $, conversation: string): Promise<void> {
+  await runFudge($, ['--seen', conversation])
+  await refresh($, true) // every panel reads the same seen file; show it here now
+}
+
+export async function togglePin($: $, conversation: string, pinned: boolean): Promise<void> {
+  const ran = await runFudge($, ['--pin', conversation, pinned ? 'on' : 'off'])
+  if (ran?.exitCode !== 0) return void $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+  await refresh($, true)
+  await refreshOlder($, true) // an unpinned closed conversation goes back to Older conversations
+}
+
+export async function toggleProject($: $, key: string): Promise<void> {
+  await update($, collapsed, keys => (keys.includes(key) ? keys.filter(one => one !== key) : [...keys, key]))
+}
+
+export async function toggleSettings($: $): Promise<void> {
+  await update($, settingsOpen, isOpen => !isOpen)
+}
+
+export async function showSettings($: $): Promise<void> {
+  await update($, settingsOpen, () => true)
+}
+
+// Saves where Fudge shows, and moves it there now, its settings still open.
+export async function chooseSide($: $, key: string, side: Side): Promise<void> {
+  const saved = await $.config.set({ key, value: side })
+  if ('deny' in saved && saved.deny) return void $.ui.toast(`Not saved: ${saved.deny}`)
+  await show($, side)
+}
+
+// Saves one option as /config would. Claude Code holds it to plugin.json (a number, at least its min) and
+// reloads the plugin with it; a value it refuses comes back with the reason.
+export async function saveSetting($: $, key: string, text: string): Promise<void> {
+  const value = Number(text.trim())
+  if (text.trim() === '' || !Number.isFinite(value)) return void $.ui.toast('Type a number of seconds.')
+  const saved = await $.config.set({ key, value })
+  $.ui.toast('deny' in saved && saved.deny ? `Not saved: ${saved.deny}` : 'Saved.')
+}

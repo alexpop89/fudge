@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -62,3 +63,24 @@ class HistoryIndex:
         stamp = (info.st_mtime_ns, info.st_size)
         known = self._cache.get(path)
         return known if known and known.stamp == stamp else _Cached(stamp, self._reader(path), info.st_mtime)
+
+
+class TranscriptCache:
+    """The index's conversations by id, re-read at most every 15 seconds: reading every transcript's timestamp each
+    second would be wasteful. Read from worker threads, so the refresh is locked."""
+
+    def __init__(self, index, clock: Callable[[], float] = time.monotonic, ttl: float = 15.0):
+        self._index, self._clock, self._ttl = index, clock, ttl
+        self._found: Dict[str, Found] = {}
+        self._read_at: Optional[float] = None
+        self._lock = threading.Lock()
+
+    def get(self, session_id: str) -> Optional[Found]:
+        return self.all().get(session_id)
+
+    def all(self) -> Dict[str, Found]:
+        with self._lock:
+            if self._read_at is None or self._clock() - self._read_at >= self._ttl:
+                self._found = {conversation.session_id: (conversation, mtime) for conversation, mtime in self._index.entries()}
+                self._read_at = self._clock()
+            return self._found

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.pins import PinnedConversations, PinStore
+from claude_projects.pins import PinnedConversations, PinStore, cli_pin
 from claude_projects.transcripts import Conversation
 
 A = "11111111-1111-4111-8111-111111111111"
@@ -33,6 +33,25 @@ class PinStoreTest(unittest.TestCase):
         self.assertEqual(PinStore(self.path).ids(), set())
         self.path.write_text(json.dumps([A, "../evil", 7]))
         self.assertEqual(PinStore(self.path).ids(), {A})
+
+
+class CliPinTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = PinStore(Path(self.tmp.name) / "pins.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_pins_and_unpins_from_the_command_line(self):
+        self.assertEqual(cli_pin(A, "on", self.store), 0)
+        self.assertEqual(self.store.ids(), {A})
+        self.assertEqual(cli_pin(A, "off", self.store), 0)
+        self.assertEqual(self.store.ids(), set())
+
+    def test_refuses_a_bad_id_or_switch_without_writing(self):
+        self.assertEqual([cli_pin("../x", "on", self.store), cli_pin(A, "yes", self.store)], [1, 1])
+        self.assertEqual(self.store.ids(), set())
 
 
 class FakePins:

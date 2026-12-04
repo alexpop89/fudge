@@ -40,6 +40,23 @@ def read_conversation(path) -> Optional[Conversation]:
     return scan.conversation(os.path.splitext(os.path.basename(path))[0])
 
 
+def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = 1 << 20) -> Optional[Conversation]:
+    """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt
+    sits near the start and Claude keeps re-writing the latest titles near the end. A title given long ago in a
+    file that grew a lot since can be missed; open sessions take their names from Claude's registry instead."""
+    try:
+        size = os.path.getsize(path)
+        if size <= limit:
+            return read_conversation(path)
+        with open(path, "rb") as handle:
+            start, _ = handle.read(head), handle.seek(size - tail)
+            end = handle.read()
+    except OSError:
+        return None
+    lines = start.decode("utf-8", "replace").splitlines()[:-1] + end.decode("utf-8", "replace").splitlines()[1:]
+    return _Scan.of(lines).conversation(os.path.splitext(os.path.basename(path))[0])
+
+
 def user_prompts(path) -> List[str]:
     """Every prompt the user typed, in order (each cut to 200 characters); empty for an unreadable file."""
     try:

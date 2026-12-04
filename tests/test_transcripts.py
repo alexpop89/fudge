@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.transcripts import Conversation, is_session_id, read_conversation, user_prompts
+from claude_projects.transcripts import Conversation, is_session_id, read_conversation, read_conversation_fast, user_prompts
 from tests.support import cli_user, write_transcript
 
 SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
@@ -46,6 +46,17 @@ class ReadConversationTest(unittest.TestCase):
         records = [cli_user("first ask"), tool_result, cli_user("<command-name>/clear</command-name>"),
                    cli_user("meta", isMeta=True), {"type": "assistant", "message": {"content": "reply"}}, cli_user("second ask")]
         self.assertEqual(user_prompts(write_transcript(self.dir, SID, records)), ["first ask", "second ask"])
+
+    def test_fast_read_takes_the_first_prompt_and_the_latest_title_from_the_two_ends_of_a_big_file(self):
+        middle = [{"type": "ai-title", "aiTitle": "old title"}] + [{"type": "assistant", "message": {"content": "x" * 200}}] * 200
+        path = write_transcript(self.dir, SID, [cli_user("first ask")] + middle + [{"type": "ai-title", "aiTitle": "latest title"}])
+        found = read_conversation_fast(path, limit=4096, head=1024, tail=1024)
+        self.assertEqual((found.prompt, found.title), ("first ask", "latest title"))
+
+    def test_fast_read_of_a_small_file_is_the_full_read(self):
+        path = write_transcript(self.dir, SID, [cli_user("p"), {"type": "custom-title", "customTitle": "mine"}])
+        self.assertEqual(read_conversation_fast(path), read_conversation(path))
+        self.assertIsNone(read_conversation_fast(self.dir / "missing.jsonl"))
 
     def test_user_prompts_of_a_missing_file_is_empty(self):
         self.assertEqual(user_prompts(self.dir / "missing.jsonl"), [])

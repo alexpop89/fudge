@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Callable, Iterator, Optional, Set
+from typing import Callable, Iterator, List, Optional, Set, Tuple
 
 from .events import IDLE, WAITING, WORKING
 
@@ -43,8 +43,13 @@ class ClaudeRegistry:
         ids = (entry.get("sessionId") for entry in self._live_entries())
         return {session_id for session_id in ids if isinstance(session_id, str)}
 
+    def live_entries(self) -> List[Tuple[int, dict]]:
+        """(pid, entry) for every Claude process still running."""
+        return [(pid, entry) for pid, entry in ((pid, self.entry_for_pid(pid)) for pid in self._pids() if self._alive(pid))
+                if entry]
+
     def _live_entries(self) -> Iterator[dict]:
-        return (self.entry_for_pid(pid) for pid in self._pids() if self._alive(pid))
+        return (entry for _, entry in self.live_entries())
 
     def _pids(self) -> Iterator[int]:
         try:

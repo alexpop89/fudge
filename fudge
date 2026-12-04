@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""Fudge in any terminal: run it in a pane next to your Claude Code sessions. Press q to quit.
+
+`fudge --json` prints the sessions as JSON (and refreshes the cache the Claude Code pane reads) instead, and
+`fudge --history` prints the older conversations the same way, and `fudge --resume <id>` prints the command that resumes a closed conversation. `--focus <id>` and `--open <id>`
+ask the running iTerm2 panel to switch to a session's tab or open a conversation in a new tab,
+`--pin <id> on|off` pins or unpins a conversation, and `--seen <id>` marks one as seen.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+if __name__ == "__main__":
+    if "--json" in sys.argv[1:]:
+        from claude_projects.pane_snapshot import print_snapshot
+        print_snapshot()
+    elif sys.argv[1:] == ["--history"]:
+        from claude_projects.pane_snapshot import print_history
+        print_history()
+    elif sys.argv[1:2] == ["--resume"] and len(sys.argv) == 3:
+        from claude_projects.pane_snapshot import print_resume_command
+        sys.exit(print_resume_command(sys.argv[2]))
+    elif sys.argv[1:2] == ["--seen"] and len(sys.argv) == 3:
+        from claude_projects.seen_store import cli_seen
+        sys.exit(cli_seen(sys.argv[2]))
+    elif sys.argv[1:2] == ["--pin"] and len(sys.argv) == 4:
+        from claude_projects.pins import cli_pin
+        sys.exit(cli_pin(sys.argv[2], sys.argv[3]))
+    elif sys.argv[1:2] in (["--focus"], ["--open"]) and len(sys.argv) == 3:
+        from claude_projects.iterm_bridge import cli_focus, cli_open
+        sys.exit((cli_focus if sys.argv[1] == "--focus" else cli_open)(sys.argv[2]))
+    else:
+        from claude_projects.tui_app import main
+        main()

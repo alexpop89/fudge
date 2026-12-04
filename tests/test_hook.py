@@ -10,6 +10,7 @@ from claude_projects.hook import handle, iterm_session_guid
 from claude_projects.status_store import DIR_ENV, StatusStore
 
 GUID = "793BECAB-36D3-4E13-B4D1-D6846093154C"
+CLAUDE_ID = "38185197-ecb0-41dd-9ec7-1703134e950f"
 ITERM_ENV = {"ITERM_SESSION_ID": f"w0t5p0:{GUID}"}
 SCRIPT = Path(__file__).resolve().parent.parent / "record_status.py"
 
@@ -57,6 +58,36 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(self.store.child(GUID).read("a1")["type"], "Explore")
         self.assertEqual(self.store.read(GUID)["status"], "working")
 
+    def test_sessions_outside_iterm_are_filed_under_claudes_session_id(self):
+        handle({"hook_event_name": "UserPromptSubmit", "session_id": CLAUDE_ID}, {}, self.store)
+        self.assertEqual(self.store.read(CLAUDE_ID)["status"], "working")
+
+    def test_iterm_sessions_are_filed_under_both_ids_for_the_toolbelt_and_the_terminal_panel(self):
+        handle({"hook_event_name": "UserPromptSubmit", "session_id": CLAUDE_ID}, ITERM_ENV, self.store)
+        start = {"hook_event_name": "SubagentStart", "session_id": CLAUDE_ID, "agent_id": "a1", "agent_type": "Explore"}
+        handle(start, ITERM_ENV, self.store)
+        self.assertEqual((self.store.read(GUID)["status"], self.store.read(CLAUDE_ID)["status"]), ("working", "working"))
+        self.assertEqual([s.child(i).read("a1")["type"] for s, i in ((self.store, GUID), (self.store, CLAUDE_ID))],
+                         ["Explore", "Explore"])
+
+    def test_records_say_whether_the_session_runs_in_iterm(self):
+        handle({"hook_event_name": "Stop", "session_id": CLAUDE_ID}, ITERM_ENV, self.store)
+        self.assertTrue(self.store.read(CLAUDE_ID)["in_iterm"])
+        handle({"hook_event_name": "Stop", "session_id": CLAUDE_ID}, {}, self.store)
+        self.assertFalse(self.store.read(CLAUDE_ID)["in_iterm"])
+
+    def test_a_malformed_claude_session_id_is_ignored(self):
+        handle({"hook_event_name": "Stop", "session_id": "../escape"}, {}, self.store)
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_a_headless_run_in_the_same_split_leaves_its_session_alone(self):
+        handle({"hook_event_name": "UserPromptSubmit", "cwd": "/p", "session_id": CLAUDE_ID}, ITERM_ENV, self.store)
+        headless = dict(ITERM_ENV, CLAUDE_CODE_SESSION_ATTENDED="0")
+        for event in ("SessionStart", "UserPromptSubmit", "SessionEnd"):
+            handle({"hook_event_name": event, "cwd": "/p", "session_id": "c-headless"}, headless, self.store)
+        self.assertEqual(self.store.read(GUID)["claude_session_id"], CLAUDE_ID)
+        self.assertIsNone(self.store.read("c-headless"))
+
     def test_session_end_forgets_the_session(self):
         handle({"hook_event_name": "Stop"}, ITERM_ENV, self.store)
         handle({"hook_event_name": "SessionEnd"}, ITERM_ENV, self.store)
@@ -70,6 +101,7 @@ class HookScriptIntegrationTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = dict(os.environ, **ITERM_ENV, **{DIR_ENV: self.tmp.name})
         self.env.pop("CLAUDE_PROJECT_DIR", None)
+        self.env.pop("CLAUDE_CODE_SESSION_ATTENDED", None)  # run from a headless claude -p, it would be 0
 
     def tearDown(self):
         self.tmp.cleanup()

@@ -1,0 +1,79 @@
+"""The terminal panel's core: every Claude session on this machine, built from Claude Code's own files without iTerm2.
+
+It shares the state builder, pins and history with the iTerm2 panel; only where the sessions come from differs.
+"""
+from __future__ import annotations
+
+import os
+import shlex
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Tuple
+
+from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, pid_alive
+from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, TranscriptCache
+from .history_view import HistoryView
+from .labels import CwdLabeller, ProjectLabels
+from .pins import DEFAULT_FILE as PINS_FILE, PinnedConversations, PinStore
+from .projects import ProjectResolver
+from .registry_source import RegistrySessionSource
+from .resumer import ALREADY_OPEN, folder_problem
+from .seen_store import DEFAULT_DIR as SEEN_DIR, SeenStore
+from .session_details import DetailsLookup
+from .status_store import StatusStore, default_dir
+from .usage import DEFAULT_FILE as USAGE_FILE, UsageReader
+from .view_model import ViewBuilder
+from .wiring import unpinned
+
+UNKNOWN_CONVERSATION = "Can't find that conversation."
+
+
+@dataclass(frozen=True)
+class LocalPaths:
+    registry: Path = REGISTRY_DIR
+    projects: Path = PROJECTS_DIR
+    status: Path = field(default_factory=lambda: default_dir(os.environ))
+    pins: Path = PINS_FILE
+    usage: Path = USAGE_FILE
+    home: str = os.path.expanduser("~")
+    seen: Path = SEEN_DIR
+
+
+class LocalCore:
+    def __init__(self, paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive):
+        self._registry, self._index = ClaudeRegistry(paths.registry, alive), HistoryIndex(paths.projects)
+        self._store, self._pins, self._seen = StatusStore(paths.status), PinStore(paths.pins), SeenStore(paths.seen)
+        self._transcripts, self._usage = TranscriptCache(self._index), UsageReader(paths.usage)
+        self._wire(ProjectResolver(), paths.home)
+
+    def _wire(self, resolver: ProjectResolver, home: str) -> None:
+        details = DetailsLookup(self._store, self._registry, self._seen)
+        pinned = PinnedConversations(self._pins, self._index, resolver)
+        self._builder = ViewBuilder(details, resolver, pinned, home=home)
+        self._source = RegistrySessionSource(self._registry, self._transcripts)
+        self._history = HistoryView(self._index, self._registry, CwdLabeller(resolver, ProjectLabels(home)))
+
+    def state(self) -> dict:
+        return dict(self._builder.build(self._source.snapshots()), usage=self._usage())
+
+    def history(self) -> dict:
+        return unpinned(self._history.build(), self._pins.ids())
+
+    def mark_seen(self, conversation_id: str) -> None:
+        self._seen.mark(conversation_id)
+
+    def pin(self, conversation_id: str, pinned: bool) -> None:
+        self._pins.set(conversation_id, pinned)
+
+    def resume_command(self, conversation_id: str) -> Tuple[str, str]:
+        """(command to paste into a terminal, "") or ("", why it can't be resumed)."""
+        if conversation_id in self._registry.live_session_ids():
+            return "", ALREADY_OPEN
+        found = self._transcripts.get(conversation_id)
+        problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION
+        return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
+
+    def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:
+        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, never twice."""
+        record = self._store.read(session_id) or {}
+        return not (iterm_panel_running and record.get("in_iterm") is True)

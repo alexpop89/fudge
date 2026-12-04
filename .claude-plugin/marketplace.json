@@ -1,0 +1,14 @@
+{
+  "name": "fudge",
+  "description": "Fudge: keep track of every Claude Code session you have open",
+  "owner": {
+    "name": "Alexandru Pop"
+  },
+  "plugins": [
+    {
+      "name": "fudge",
+      "source": "./plugin",
+      "description": "Every Claude Code session on your Mac in a pane beside the chat: what needs you, what finished, agents and plan usage"
+    }
+  ]
+}

@@ -64,6 +64,11 @@ class LiveSessionIdsTest(unittest.TestCase):
         self.alive.update({1})
         self.assertEqual(self.registry.live_session_ids(), set())
 
+    def test_live_entries_pair_each_running_pid_with_its_entry(self):
+        self.write("100.json", {"sessionId": "live-1"})
+        self.write("300.json", {"sessionId": "dead-1"})
+        self.assertEqual(self.registry.live_entries(), [(100, {"sessionId": "live-1"})])
+
     def test_missing_directory_is_empty(self):
         self.assertEqual(ClaudeRegistry(self.dir / "nope", alive=lambda pid: True).live_session_ids(), set())
 

@@ -1,6 +1,6 @@
 import unittest
 
-from claude_projects.tab_painter import TabPainter, statuses_of
+from claude_projects.tab_painter import TabPainter, conversations_of, statuses_of
 
 
 class RecordingPaint:
@@ -65,6 +65,14 @@ class StatusesOfTest(unittest.TestCase):
     def test_pinned_closed_conversations_are_not_iterm_sessions(self):
         state = {"projects": [{"sessions": [{"id": "a", "status": "idle"}, {"id": "c-old", "status": "closed"}]}]}
         self.assertEqual(statuses_of(state), {"a": "idle"})
+
+
+class ConversationsOfTest(unittest.TestCase):
+    def test_maps_each_open_tab_to_its_conversation(self):
+        state = {"projects": [{"sessions": [{"id": "a", "status": "idle", "conversation": "c-a"},
+                                            {"id": "b", "status": "idle", "conversation": ""},
+                                            {"id": "c-old", "status": "closed", "conversation": "c-old"}]}]}
+        self.assertEqual(conversations_of(state), {"a": "c-a"})
 
 
 if __name__ == "__main__":

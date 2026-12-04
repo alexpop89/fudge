@@ -3,17 +3,17 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, List, Set, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .events import CLOSED
+from .history_index import TranscriptCache
 from .transcripts import Conversation, is_session_id
 
 DEFAULT_FILE = Path.home() / ".local" / "state" / "claude-projects" / "pins.json"
-_REREAD_SECONDS = 15.0  # reading every transcript's timestamp each second would be wasteful
 _CLOSED_ORDER = 10_000  # after every open session in the project
 
 
@@ -37,25 +37,16 @@ class PinnedConversations:
     """pins: ids(). index: entries() -> [(Conversation, mtime)]. resolver: root_for(directory) -> project root."""
 
     def __init__(self, pins, index, resolver, clock: Callable[[], float] = time.monotonic):
-        self._pins, self._index, self._resolver, self._clock = pins, index, resolver, clock
-        self._found: Dict[str, Tuple[Conversation, float]] = {}
-        self._read_at, self._lock = None, threading.Lock()
+        self._pins, self._resolver, self._transcripts = pins, resolver, TranscriptCache(index, clock)
 
     def is_pinned(self, session_id: str) -> bool:
         return session_id in self._pins.ids()
 
     def closed(self, live: Set[str]) -> List[Tuple[str, dict]]:
         """(project root, row) for each pinned conversation that isn't open, newest first."""
-        found = self._transcripts()
+        found = self._transcripts.all()
         pinned = sorted((found[i] for i in self._pins.ids() - live if i in found), key=lambda entry: -entry[1])
         return [(self._resolver.root_for(c.cwd), _row(c, mtime, order)) for order, (c, mtime) in enumerate(pinned)]
-
-    def _transcripts(self) -> Dict[str, Tuple[Conversation, float]]:
-        with self._lock:
-            if self._read_at is None or self._clock() - self._read_at >= _REREAD_SECONDS:
-                self._found = {conversation.session_id: (conversation, mtime) for conversation, mtime in self._index.entries()}
-                self._read_at = self._clock()
-            return self._found
 
 
 def _row(conversation: Conversation, mtime: float, order: int) -> dict:
@@ -78,3 +69,12 @@ def _save(path: Path, ids) -> None:
     with os.fdopen(fd, "w") as handle:
         json.dump(sorted(ids), handle)
     os.replace(tmp_path, path)
+
+
+def cli_pin(conversation_id: str, switch: str, store: Optional[PinStore] = None) -> int:
+    """`fudge --pin <id> on|off`, which the Claude Code pane runs; exit 1 for anything it can't use."""
+    if not is_session_id(conversation_id) or switch not in ("on", "off"):
+        print("usage: fudge --pin <conversation id> on|off", file=sys.stderr)
+        return 1
+    (store or PinStore()).set(conversation_id, switch == "on")
+    return 0

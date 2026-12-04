@@ -1,0 +1,674 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+import { nextOffset } from '../hooks/scroll'
+
+const NOW_MS = 1_800_000_000_000
+const HOME = '/Users/me'
+const TABS = `${HOME}/.cache/claude-projects/tabs`
+const FUDGE = { command: 'fudge', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } } as any
+const VIEW = { isFocused: false, scroll: { offset: 0, bodyRows: 30 }, view: {} }
+const PANE = { plugin: 'fudge', component: 'Pane', requestId: 'fudge', surface: 'terminal', props: { ...VIEW, title: 'Fudge', bodyColumns: 48, placement: 'dock' } } as const
+const BAND = { plugin: 'fudge', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} } } as const
+
+function session(id: string, name: string, status: string) {
+  return { id, name, status, since: NOW_MS / 1000 - 120, pinned: false, conversation: id, agents: [] }
+}
+
+function cache(statusOfB: string, itermPanel = true) {
+  const closed = { id: 'c', name: 'old checkout bug', status: 'closed', since: null, pinned: true, conversation: 'c', updated: NOW_MS / 1000 - 3600, agents: [] }
+  return JSON.stringify({
+    at: NOW_MS / 1000,
+    iterm_panel: itermPanel,
+    projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: [session('a', 'fix login redirect', 'waiting'), session('b', 'add rate limiting', statusOfB), closed] }],
+    usage: { as_of: NOW_MS / 1000 - 60, limits: [{ label: 'Week', percent: 21, resets_at: NOW_MS / 1000 + 86400, runs_out_at: null }] },
+  })
+}
+
+const setting = (field: string, label: string, value: number) =>
+  ({ key: `fudge.${field}`, label, description: `What ${label} does`, kind: 'number', value, provider: { plugin: 'fudge', tier: 'user' }, isLocked: false })
+const CONFIG_ROWS = [
+  { key: 'theme', label: 'Theme', kind: 'choice', value: 'dark', options: ['dark', 'light'], provider: { plugin: 'engine', tier: 'core' }, isLocked: false },
+  { ...setting('side', 'Show Fudge on', 0), kind: 'choice', value: 'right', options: ['right', 'bottom'] },
+  setting('older_refresh_seconds', 'Older conversations refresh (seconds)', 60),
+  setting('older_timeout_seconds', 'Older conversations read limit (seconds)', 30),
+  setting('poll_seconds', 'Safety-net check (seconds)', 10),
+]
+
+type Ran = { exitCode: number; stdout: string; stderr: string }
+type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
+
+// The engine beneath the plugin: a clock that moves when the test says, and files kept in memory.
+function engine(on: any, read: string, record: Record_ = {}) {
+  const files: Record<string, string> = (record.files = { ...record.files, [`${HOME}/.cache/claude-projects/pane-state.json`]: read })
+  on('command.register', () => ({ value: { command: 'fudge' } }))
+  on('classic.FileChanged', () => ({})) // no settings hook beneath
+  on('classic.SessionStart', () => ({}))
+  const open = new Set<string>() // the panes a person would see
+  on('ui.open', (_: unknown, e: { id: string }) => {
+    record.opens?.push(1)
+    open.add(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', (_: unknown, e: { id: string }) => {
+    record.closes?.push(e.id)
+    open.delete(e.id)
+    return { value: undefined }
+  })
+  on('ui.panes', () => ({ value: [...open].map(id => ({ id, title: 'Fudge', isShown: true, isFocused: false, isPlaced: true })) }))
+  record.closeByHand = () => open.clear() // Claude Code's own × on the pane's frame
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: ({ HOME, ITERM_SESSION_ID: record.iterm, ...record.env } as Record<string, string | undefined>)[e.name] }))
+  on('session.id', () => ({ value: record.own ?? 'own-session' }))
+  on('fs.read', (_: unknown, e: { path: string }) => {
+    if (e.path in files) return { value: files[e.path] }
+    throw new Error(`no such file: ${e.path}`)
+  })
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    files[e.path] = e.text
+    return { value: undefined }
+  })
+  on('fs.exists', () => ({ value: true }))
+  on('config.list', () => ({ value: CONFIG_ROWS }))
+  on('config.set', (_: unknown, e: { key: string; value: number }) => {
+    record.sets?.push({ key: e.key, value: e.value })
+    return e.value < 5 ? { deny: 'must be at least 5' } : { value: e.value }
+  })
+  on('ui.toast', (_: unknown, e: { text: string }) => {
+    record.toasts?.push(e.text)
+    return { value: undefined }
+  })
+  on('process.run', (_: unknown, e: unknown) => {
+    record.runs?.push(JSON.stringify(e))
+    const asked = JSON.stringify(e)
+    const terminal = asked.includes('"list-panes"') ? record.tmux : asked.includes('"cli","list"') ? record.wezterm : undefined
+    if (terminal !== undefined) return { value: { exitCode: 0, stdout: terminal, stderr: '' } }
+    if (asked.includes('"--json"') && record.json) return { value: { exitCode: 0, stdout: record.json, stderr: '' } }
+    return { value: asked.includes('"--history"') && record.history ? record.history : { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  return mock.clock(on, { now: NOW_MS })
+}
+
+async function start($: any) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+}
+
+const STATUS = `${HOME}/.cache/claude-projects/status`
+
+// What Claude Code does when a file Fudge watches changes: the status hook's, the iTerm2 panel's, another split's.
+async function fileChanged($: any, path: string) {
+  await $.classic.FileChanged({ file_path: path, event: 'change' })
+}
+
+test('the pane shows what needs you, every session and the week usage', async ($, on) => {
+  engine(on, cache('working'))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Text', text: /^Needs you/ }))?.text).toBe('Needs you')
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('add rate limiting')
+  expect((await ui.find({ type: 'Text', text: /Week/ }))?.text).toContain('21%')
+  await ui.unmount()
+})
+
+test('Finished comes from the shared snapshot, and Seen marks the conversation seen for every panel', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('done'), { runs })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Text', text: /^Finished/ }))?.text).toBe('Finished')
+  await ui.press({ key: 'seen:b' })
+  expect(runs.some(run => run.includes('"--seen","b"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('clicking a session asks Fudge to switch to its tab; clicking a closed one opens it', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('working'), { runs })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'open:b' })
+  await ui.press({ key: 'resume:c' })
+  expect(runs.some(run => run.includes('"--focus","b"'))).toBe(true)
+  expect(runs.some(run => run.includes('"--open","c"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('clicking a project folds its sessions away and back', async ($, on) => {
+  engine(on, cache('working'))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'project:/w' })
+  expect(await ui.find({ type: 'Button', key: 'open:b' })).toBeUndefined()
+  await ui.press({ key: 'project:/w' })
+  expect(await ui.find({ type: 'Button', key: 'open:b' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('the pin at the end of a row pins an unpinned conversation and unpins a pinned one', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('working'), { runs })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'pin:b' })
+  await ui.press({ key: 'pin:c' })
+  expect(runs.some(run => run.includes('"--pin","b","on"'))).toBe(true)
+  expect(runs.some(run => run.includes('"--pin","c","off"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the line above the prompt tells what needs you elsewhere, and clicking it goes there', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('done'), { runs })
+  await start($)
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Button', key: 'band:a' }))?.text).toContain('needs you')
+  expect((await ui.find({ type: 'Button', key: 'band:b' }))?.text).toContain('finished')
+  await ui.press({ key: 'band:a' })
+  expect(runs.some(run => run.includes('"--focus","a"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the line leaves out the session it sits in, and draws nothing when nothing is pending', async ($, on) => {
+  engine(on, cache('working'), { own: 'a' })
+  await start($)
+  const ui = await $.ui.mount(BAND)
+
+  expect(await ui.find({ type: 'Button', key: 'band:a' })).toBeUndefined()
+  await ui.unmount()
+})
+
+// A split of iTerm2 tab 37, as the iTerm2 panel maps it; `claim` is what the tab's Fudge record says.
+function inTab37(claim?: object, mapped = true): Record_ {
+  const files: Record<string, string> = { [`${TABS}/layout.json`]: JSON.stringify({ tabs: mapped ? { 'GUID-A': '37' } : {} }) }
+  if (claim) files[`${TABS}/tab-iterm37.json`] = JSON.stringify(claim)
+  return { opens: [], iterm: 'w0t3p1:GUID-A', files }
+}
+
+test('a new session in a tab with no Fudge opens it by itself; a new split of a tab that shows one does not', async ($, on) => {
+  const fresh = inTab37()
+  engine(on, cache('working'), fresh)
+  await start($)
+  expect(fresh.opens!.length).toBe(1)
+  expect(JSON.parse(fresh.files![`${TABS}/tab-iterm37.json`]!).session).toBe('own-session')
+})
+
+for (const [why, claim] of [['was closed', { session: 'b', at: NOW_MS - 5000, closed: true }], ['belongs to a session that ended', { session: 'ended', at: NOW_MS - 5000 }]] as const) {
+  test(`a tab's Fudge that ${why} opens again in the next new session`, async ($, on) => {
+    const split = inTab37(claim)
+    engine(on, cache('working'), split)
+    await start($)
+    expect(split.opens!.length).toBe(1)
+  })
+}
+
+test('a brand-new split waits for the iTerm2 panel to map it to its tab before deciding', async ($, on) => {
+  const split = inTab37(undefined, false)
+  engine(on, cache('working'), split)
+  await start($)
+  expect(split.opens!.length).toBe(0)
+  split.files![`${TABS}/layout.json`] = JSON.stringify({ tabs: { 'GUID-A': '37' } })
+  split.files![`${HOME}/.cache/claude-projects/pane-state.json`] = JSON.stringify({ ...JSON.parse(cache('working')), at: NOW_MS / 1000 + 3 })
+  await fileChanged($, `${TABS}/layout.json`)
+  expect(split.opens!.length).toBe(1)
+})
+
+test('closing Fudge with its ✕, or with Claude Code\'s own ×, frees the tab for the next new session', async ($, on) => {
+  const tab = inTab37()
+  const clock = engine(on, cache('working'), tab)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'close' })
+  expect(JSON.parse(tab.files![`${TABS}/tab-iterm37.json`]!).closed).toBe(true)
+  await ui.unmount()
+
+  await $.command.run(FUDGE)
+  expect(JSON.parse(tab.files![`${TABS}/tab-iterm37.json`]!).closed).toBeUndefined()
+  tab.closeByHand!()
+  await clock.advance(10_000) // nothing announces Claude Code's own ×: the safety-net check, every poll_seconds, notices
+  expect(JSON.parse(tab.files![`${TABS}/tab-iterm37.json`]!).closed).toBe(true)
+})
+
+test('/fudge in another split of the same iTerm2 tab closes this split\'s pane; its own /fudge does not', async ($, on) => {
+  const record: Record_ = { closes: [], iterm: 'w0t3p1:GUID-A', files: { [`${TABS}/layout.json`]: JSON.stringify({ tabs: { 'GUID-A': '37' } }) } }
+  engine(on, cache('working'), record)
+  await start($)
+  await $.command.run(FUDGE)
+  expect(JSON.parse(record.files![`${TABS}/tab-iterm37.json`]!).session).toBe('own-session')
+  await fileChanged($, `${TABS}/tab-iterm37.json`)
+  expect(record.closes).toEqual([])
+
+  record.files![`${TABS}/tab-iterm37.json`] = JSON.stringify({ session: 'other-split', at: NOW_MS + 1500 })
+  await fileChanged($, `${TABS}/tab-iterm37.json`)
+  expect(record.closes).toEqual(['fudge']) // at once, with no wait
+})
+
+test('outside iTerm2, where splits can\'t be seen, every new session opens Fudge and claims no tab', async ($, on) => {
+  const record: Record_ = { opens: [] }
+  engine(on, cache('working'), record)
+  await start($)
+  expect(record.opens!.length).toBe(1)
+  expect(Object.keys(record.files!).some(path => path.startsWith(TABS))).toBe(false)
+})
+
+function older(...titles: [string, string][]): Ran {
+  const conversations = titles.map(([id, title]) => ({ id, title, prompt: 'p', label: 'webapp', path: '~/code/webapp', updated: NOW_MS / 1000 - 86400 }))
+  return { exitCode: 0, stdout: JSON.stringify({ conversations, total: conversations.length }), stderr: '' }
+}
+
+const historyReads = (runs: string[]) => runs.filter(run => run.includes('"--history"')).length
+
+test('Older conversations stays folded until clicked, then lists what isn\'t shown above and opens one', async ($, on) => {
+  const record: Record_ = { runs: [], history: older(['o1', 'old checkout fix'], ['b', 'add rate limiting']) }
+  engine(on, cache('working'), record)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Button', key: 'older' }))?.text).toContain('Older conversations')
+  expect(historyReads(record.runs!)).toBe(0)
+  await ui.press({ key: 'older' })
+  expect((await ui.find({ type: 'Button', key: 'older:open:o1' }))?.text).toContain('old checkout fix')
+  expect(await ui.find({ type: 'Button', key: 'older:open:b' })).toBeUndefined()
+  await ui.press({ key: 'older:open:o1' })
+  expect(record.runs!.some(run => run.includes('"--open","o1"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the search box narrows Older conversations to what matches', async ($, on) => {
+  engine(on, cache('working'), { history: older(['o1', 'old checkout fix'], ['o2', 'release notes draft']) })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'older' })
+  await ui.input({ key: 'older:search', text: 'release', kind: 'change' })
+  expect(await ui.find({ type: 'Button', key: 'older:open:o1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'older:open:o2' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a failed read of older conversations says so in the pane', async ($, on) => {
+  engine(on, cache('working'), { history: { exitCode: 1, stdout: '', stderr: 'transcripts unreadable' } })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'older' })
+  expect((await ui.find({ type: 'Text', text: /couldn't read older conversations/ }))?.text).toContain('transcripts unreadable')
+  await ui.unmount()
+})
+
+test('the open list is read again once older than older_refresh_seconds, and not before', async ($, on) => {
+  const record: Record_ = { runs: [], history: older(['o1', 'old checkout fix']) }
+  const clock = engine(on, cache('working'), record)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'older' })
+  await clock.advance(57_000)
+  expect(historyReads(record.runs!)).toBe(1)
+  await clock.advance(6_000)
+  expect(historyReads(record.runs!)).toBe(2)
+  await ui.unmount()
+})
+
+test('the ⚙ at the top opens Fudge\'s own settings, each with its value and help, and ✕ goes back to the list', async ($, on) => {
+  engine(on, cache('working'))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'settings' })
+  expect((await ui.find({ type: 'Input', key: 'setting:fudge.older_refresh_seconds' }))?.text).toBe('60')
+  expect(await ui.find({ type: 'Text', text: 'What Safety-net check (seconds) does' })).toBeTruthy()
+  expect(await ui.find({ type: 'Input', key: 'setting:theme' })).toBeUndefined()
+  await ui.press({ key: 'settings:close' })
+  expect(await ui.find({ type: 'Button', key: 'open:b' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a typed number is saved to the Claude Code settings; text, or a value Claude Code refuses, says why', async ($, on) => {
+  const record: Record_ = { sets: [], toasts: [] }
+  engine(on, cache('working'), record)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'settings' })
+  await ui.input({ key: 'setting:fudge.older_refresh_seconds', text: '120' })
+  await ui.input({ key: 'setting:fudge.older_refresh_seconds', text: 'soon' })
+  await ui.input({ key: 'setting:fudge.older_refresh_seconds', text: '2' })
+  expect(record.sets).toEqual([{ key: 'fudge.older_refresh_seconds', value: 120 }, { key: 'fudge.older_refresh_seconds', value: 2 }])
+  expect(record.toasts).toEqual(['Saved.', 'Type a number of seconds.', 'Not saved: must be at least 5'])
+  await ui.unmount()
+})
+
+test('with Side on Bottom, /fudge fills the band above the prompt with the list and opens no pane; ✕ puts the line back', { options: { side: 'bottom' } }, async ($, on) => {
+  const record: Record_ = { opens: [] }
+  engine(on, cache('done'), record)
+  await start($)
+  await $.command.run(FUDGE)
+  expect(record.opens!.length).toBe(0)
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, maxRows: 30 } }) // up to half the terminal
+  expect((await band.find({ type: 'Button', key: 'open:b' }))?.text).toContain('add rate limiting')
+
+  await band.press({ key: 'close' })
+  expect(await band.find({ type: 'Button', key: 'open:b' })).toBeUndefined()
+  expect((await band.find({ type: 'Button', key: 'band:b' }))?.text).toContain('finished')
+  await band.unmount()
+})
+
+test('/fudge settings opens Fudge on its settings, ✕ Settings goes back to the list, and ✕ Fudge closes it', async ($, on) => {
+  const record: Record_ = { opens: [], closes: [] }
+  engine(on, cache('working'), record)
+  await start($)
+  await $.command.run({ ...FUDGE, args: 'settings' })
+  expect(record.opens!.length).toBe(2) // the new session's own, then /fudge settings
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'side:right' })).toBeTruthy()
+  await ui.press({ key: 'settings:close' })
+  await ui.press({ key: 'close' })
+  expect(record.closes).toEqual(['fudge'])
+  await ui.unmount()
+})
+
+test('picking a side saves it and moves Fudge there now: Bottom to the band, Right back to the pane', async ($, on) => {
+  const record: Record_ = { sets: [], opens: [], closes: [] }
+  engine(on, cache('done'), record)
+  await start($)
+  await $.command.run(FUDGE)
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'settings' })
+  expect((await pane.find({ type: 'Button', key: 'side:right' }))?.text).toContain('● Right')
+
+  await pane.press({ key: 'side:bottom' })
+  expect(record.closes).toEqual(['fudge'])
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Button', key: 'side:bottom' })).toBeTruthy() // its settings, now above the prompt
+  await band.press({ key: 'side:right' })
+  expect(record.opens!.length).toBe(3) // the new session's own, /fudge, then Right
+  expect(await band.find({ type: 'Button', key: 'band:b' })).toBeTruthy()
+  expect(record.sets).toEqual([{ key: 'fudge.side', value: 'bottom' }, { key: 'fudge.side', value: 'right' }])
+  await pane.unmount()
+  await band.unmount()
+})
+
+// A snapshot of running sessions, each `working`, as of `at` seconds.
+function running(at: number, ...ids: string[]) {
+  return JSON.stringify({ at, iterm_panel: true, projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: ids.map(id => session(id, `session ${id}`, 'working')) }] })
+}
+
+const CACHE = `${HOME}/.cache/claude-projects/pane-state.json`
+const edges = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
+
+// iTerm2 tab 37 split in two, as the iTerm2 panel maps it: this session is `me`, `places` where each split sits,
+// `records` which session runs in each other split, all of them since before the tab's Fudge `claim`.
+function twoSplits(me: string, places: Record<string, object>, records: Record<string, string>, claim: object): Record_ {
+  const files: Record<string, string> = {
+    [`${TABS}/layout.json`]: JSON.stringify({ tabs: { 'GUID-L': '37', 'GUID-R': '37' }, places, active: { 37: 'GUID-L' } }),
+    [`${TABS}/tab-iterm37.json`]: JSON.stringify(claim),
+  }
+  for (const [split, sessionId] of Object.entries(records)) files[`${TABS}/splits/iterm37-${split}.json`] = JSON.stringify({ session: sessionId, at: NOW_MS - 20_000 })
+  return { opens: [], own: me === 'GUID-R' ? 'b' : 'a', iterm: `w0t3p1:${me}`, files }
+}
+
+const SIDE_BY_SIDE = { 'GUID-L': edges(0, 0, 400, 600), 'GUID-R': edges(400, 0, 700, 600) }
+const CLAIM = `${TABS}/tab-iterm37.json`
+
+test('a new Claude session in a split right of the one showing Fudge takes it over', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a' }, { session: 'a', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  expect(record.opens!.length).toBe(1)
+  expect(JSON.parse(record.files![CLAIM]!).session).toBe('b')
+})
+
+test('a new Claude session in a split left of the one showing Fudge leaves it there', async ($, on) => {
+  const record = twoSplits('GUID-L', SIDE_BY_SIDE, { 'GUID-R': 'b' }, { session: 'b', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  expect(record.opens!.length).toBe(0)
+  expect(JSON.parse(record.files![`${TABS}/splits/iterm37-GUID-L.json`]!).session).toBe('a')
+})
+
+test('Fudge stays where /fudge put it until the split showing it closes; then the rightmost split left takes it over', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'a', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  expect(record.opens!.length).toBe(0) // /fudge put it in a's split, left of this one, and nothing joined since
+
+  record.files![CACHE] = running(NOW_MS / 1000 + 3, 'b') // a's split closed, and its session with it
+  await fileChanged($, `${STATUS}/a.json`)
+  expect(record.opens!.length).toBe(1)
+  expect(JSON.parse(record.files![CLAIM]!).session).toBe('b')
+})
+
+test('a Fudge closed with ✕ stays closed until a new Claude session joins the tab', async ($, on) => {
+  // Fudge showed in b before a joined the tab, then stayed there, the rightmost; now you close it.
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'b', at: NOW_MS - 30_000 })
+  const clock = engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'close' })
+  await ui.unmount()
+  record.files![CACHE] = running(NOW_MS / 1000 + 10, 'a', 'b')
+  await clock.advance(10_000)
+  expect(record.opens!.length).toBe(0)
+
+  record.files![`${TABS}/splits/iterm37-GUID-L.json`] = JSON.stringify({ session: 'c', at: NOW_MS + 11_000 }) // c starts left
+  record.files![CACHE] = running(NOW_MS / 1000 + 11, 'b', 'c')
+  await fileChanged($, `${TABS}/splits/iterm37-GUID-L.json`)
+  expect(record.opens!.length).toBe(1) // back, in the rightmost split
+})
+
+test('with Side on Bottom, the bottommost split takes Fudge over', { options: { side: 'bottom' } }, async ($, on) => {
+  const stacked = { 'GUID-L': edges(0, 0, 700, 300), 'GUID-R': edges(0, 300, 700, 600) } // GUID-R is the lower one
+  const record = twoSplits('GUID-R', stacked, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'a', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  record.files![CACHE] = running(NOW_MS / 1000 + 3, 'b')
+  await fileChanged($, `${STATUS}/a.json`)
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, maxRows: 30 } })
+  expect((await band.find({ type: 'Button', key: 'open:b' }))?.text).toContain('session b')
+  await band.unmount()
+})
+
+test('the conversation in the split you are in is marked in the list: a bar at its edge and its name in bold', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a' }, { session: 'b', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record) // GUID-L, running a, is the tab's active split
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Button', key: 'open:a' }))?.text).toContain('▌')
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).not.toContain('▌')
+  await ui.unmount()
+})
+
+test('where the terminal can\'t say which split you are in, the conversation Fudge sits in is the one marked', async ($, on) => {
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), { own: 'b' })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('▌')
+  await ui.unmount()
+})
+
+test('in tmux, the tab is the tmux window: a new pane left of the one showing Fudge leaves it there', async ($, on) => {
+  const splits = `${TABS}/splits/tmux-tmp-tmux-501-default-0-1`
+  const record: Record_ = { opens: [], own: 'b', env: { TMUX_PANE: '%1', TMUX: '/tmp/tmux-501/default,812,0' },
+    tmux: '$0@1 %1 1 0 0 99 49\n$0@1 %2 0 100 0 199 49\n',
+    files: { [`${TABS}/tab-tmux-tmp-tmux-501-default-0-1.json`]: JSON.stringify({ session: 'a', at: NOW_MS - 5000 }), [`${splits}--2.json`]: JSON.stringify({ session: 'a', at: NOW_MS - 9000 }) } }
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  expect(record.opens!.length).toBe(0)
+  expect(JSON.parse(record.files![`${splits}--1.json`]!).session).toBe('b')
+})
+
+test('in WezTerm, the tab comes from wezterm cli list, and a new tab gets Fudge', async ($, on) => {
+  const panes = [{ window_id: 0, tab_id: 4, pane_id: 7, is_active: true, left_col: 0, top_row: 0, size: { cols: 120, rows: 40 } }]
+  const record: Record_ = { opens: [], own: 'b', env: { WEZTERM_PANE: '7' }, wezterm: JSON.stringify(panes) }
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  expect(record.opens!.length).toBe(1)
+  expect(JSON.parse(record.files![`${TABS}/tab-wezterm4.json`]!).session).toBe('b')
+})
+
+test('the usage stays on the bottom rows, under a window over the list', async ($, on) => {
+  engine(on, cache('working'))
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 10 } } })
+  expect(await ui.find({ type: 'Button', key: 'open:b' })).toBeUndefined() // below the list's window
+  expect((await ui.find({ type: 'Text', text: /Week/ }))?.text).toContain('21%')
+  expect(await ui.find({ type: 'Button', key: 'close' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// The test kit lays nothing out, so it can't send the wheel through `ui.scroll`: this is what a tick does.
+test('a wheel tick moves the list a row, stops at either end, and a tick over the usage moves nothing', () => {
+  const room = { rows: 7, max: 5 }
+  expect(nextOffset(0, { by: 1, pointer: { row: 3 } }, room)).toBe(1)
+  expect(nextOffset(0, { by: -1 }, room)).toBe(0)
+  expect(nextOffset(4, { by: 7 }, room)).toBe(5)
+  expect(nextOffset(99, { by: -1 }, room)).toBe(4) // a list that shrank under a scrolled window
+  expect(nextOffset(2, { by: 1, pointer: { row: 8 } }, room)).toBe(2) // over the usage
+})
+
+const jsonRuns = (runs: string[]) => runs.filter(run => run.includes('"--json"')).length
+const FRONT = `${TABS}/front.json`
+
+test('Fudge asks Claude Code to watch the files that change what it shows', async ($, on) => {
+  engine(on, cache('working'))
+  await start($)
+  const { watchPaths } = (await $.classic.SessionStart({ source: 'startup' })) as { watchPaths?: string[] }
+  for (const path of ['.cache/claude-projects/status', '.cache/claude-projects/seen', '.cache/claude-projects/tabs', '.claude/.usage-cache.json', '.local/state/claude-projects/pins.json']) {
+    expect(watchPaths).toContain(`${HOME}/${path}`)
+  }
+})
+
+test('a session that starts waiting on you shows the moment its status changes, with no wait for a check', async ($, on) => {
+  const record: Record_ = { runs: [] }
+  engine(on, cache('working'), record)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'Needs you:open:b' })).toBeUndefined()
+
+  record.files![CACHE] = cache('waiting') // what the status hook's write leads to
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(await ui.find({ type: 'Button', key: 'Needs you:open:b' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('while another tab is in front, this Fudge runs nothing and redraws nothing; it catches up when you come back', async ($, on) => {
+  const record: Record_ = { runs: [], ...inTab37({ session: 'own-session', at: NOW_MS - 5000 }) }
+  const clock = engine(on, cache('working'), record)
+  await start($)
+  const band = await $.ui.mount(BAND)
+  await band.setWindowFocused(false) // you switched to another tab
+  record.files![FRONT] = JSON.stringify({ session: 'elsewhere', tab: 'iterm99', at: NOW_MS })
+  await fileChanged($, FRONT)
+
+  record.files![CACHE] = JSON.stringify({ ...JSON.parse(cache('waiting')), at: NOW_MS / 1000 + 60 })
+  await fileChanged($, `${STATUS}/b.json`)
+  await clock.advance(60_000)
+  expect(await band.find({ type: 'Button', key: 'band:b' })).toBeUndefined()
+  expect(jsonRuns(record.runs!)).toBe(0)
+
+  await band.setWindowFocused(true) // back in this split
+  expect(await band.find({ type: 'Button', key: 'band:b' })).toBeTruthy()
+  expect(JSON.parse(record.files![FRONT]!)).toEqual({ session: 'own-session', tab: 'iterm37', at: NOW_MS + 60_000 })
+  await band.unmount()
+})
+
+test('the Fudge in a split you are not typing in keeps up while its tab is in front, and marks the split you are in', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'b', at: NOW_MS - 10_000 })
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  const band = await $.ui.mount(BAND)
+  await band.setWindowFocused(false) // you clicked into a's split, left of this one
+  record.files![FRONT] = JSON.stringify({ session: 'a', tab: 'iterm37', at: NOW_MS })
+  await fileChanged($, FRONT)
+
+  const snapshot = JSON.parse(running(NOW_MS / 1000, 'a', 'b'))
+  snapshot.projects[0].sessions[1].status = 'waiting'
+  record.files![CACHE] = JSON.stringify(snapshot)
+  await fileChanged($, `${STATUS}/b.json`)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'Needs you:open:b' })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'open:a' }))?.text).toContain('▌')
+  await ui.unmount()
+  await band.unmount()
+})
+
+test('where the terminal reports focus, the split with focus is the one marked, whatever the tab\'s layout says', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a' }, { session: 'b', at: NOW_MS - 10_000 }) // layout: a's split active
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  const band = await $.ui.mount(BAND)
+  await band.setWindowFocused(false)
+  await band.setWindowFocused(true) // focus comes back to this split, b's
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('▌')
+  expect((await ui.find({ type: 'Button', key: 'open:a' }))?.text).not.toContain('▌')
+  await ui.unmount()
+  await band.unmount()
+})
+
+test('the safety-net check runs every poll_seconds, and not before', { options: { poll_seconds: 30 } }, async ($, on) => {
+  const record: Record_ = { runs: [] }
+  const clock = engine(on, cache('working'), record)
+  await start($)
+  await clock.advance(29_000)
+  expect(jsonRuns(record.runs!)).toBe(0)
+  await clock.advance(1_000)
+  expect(jsonRuns(record.runs!)).toBe(1) // the cache is 30 s old by now: rebuilt
+})
+
+test('without the iTerm2 panel, a session that finishes while you look at it is marked seen once, not on every refresh', async ($, on) => {
+  const SEEN_B = `${HOME}/.cache/claude-projects/seen/b.json`
+  const record: Record_ = { own: 'b' }
+  engine(on, cache('done', false), record)
+  await start($)
+  expect(record.files![SEEN_B]).toBeTruthy()
+
+  delete record.files![SEEN_B]
+  record.files![CACHE] = cache('working', false) // the mark cleared Finished; b went back to work
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(record.files![SEEN_B]).toBeUndefined()
+})
+
+test('a shared snapshot built before the change is rebuilt, however young', async ($, on) => {
+  const record: Record_ = { runs: [], json: cache('waiting') } // what fudge --json prints now
+  const clock = engine(on, cache('working'), record)
+  await start($)
+  await clock.advance(2_000) // the cache is 2 s old: young, but older than the change below
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(jsonRuns(record.runs!)).toBe(1)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'Needs you:open:b' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a headless claude -p run in a split (a hook\'s or another plugin\'s) shows no Fudge, keeps no records and watches nothing', async ($, on) => {
+  const MINE = `${TABS}/splits/iterm37-GUID-A.json`
+  const record: Record_ = { opens: [], own: 'headless', ...inTab37({ session: 'b', at: NOW_MS - 5000 }) }
+  record.files![MINE] = JSON.stringify({ session: 'b', at: NOW_MS - 9000 })
+  const before = JSON.stringify(record.files)
+  engine(on, cache('working'), record)
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  const { watchPaths } = (await $.classic.SessionStart({ source: 'startup' })) as { watchPaths?: string[] }
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(watchPaths).toBeUndefined()
+  expect(record.opens!.length).toBe(0)
+  const { [`${HOME}/.cache/claude-projects/pane-state.json`]: _, ...after } = record.files!
+  const { [`${HOME}/.cache/claude-projects/pane-state.json`]: __, ...was } = JSON.parse(before)
+  expect(after).toEqual(was)
+})
+
+test('a split\'s record that something else overwrote is put right on the next check', async ($, on) => {
+  const MINE = `${TABS}/splits/iterm37-GUID-A.json`
+  const record = inTab37({ session: 'own-session', at: NOW_MS - 5000 })
+  engine(on, cache('working'), record)
+  await start($)
+  expect(JSON.parse(record.files![MINE]!).session).toBe('own-session')
+  record.files![MINE] = JSON.stringify({ session: 'gone', at: NOW_MS })
+  await fileChanged($, MINE)
+  expect(JSON.parse(record.files![MINE]!).session).toBe('own-session')
+})

@@ -44,10 +44,15 @@ class Resumer:
 
 
 def _folder_refusal(cwd: str) -> Optional[dict]:
-    """The command is typed into the window, so a control character would act as a keystroke, not as text."""
+    problem = folder_problem(cwd)
+    return _refusal(problem) if problem else None
+
+
+def folder_problem(cwd: str) -> Optional[str]:
+    """The command is typed into a terminal, so a control character would act as a keystroke, not as text."""
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in cwd):
-        return _refusal(UNSAFE_FOLDER)
-    return None if os.path.isdir(cwd) else _refusal(NO_FOLDER)
+        return UNSAFE_FOLDER
+    return None if os.path.isdir(cwd) else NO_FOLDER
 
 
 def _refusal(message: str) -> dict:
