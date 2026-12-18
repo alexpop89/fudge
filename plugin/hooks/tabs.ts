@@ -1,3 +1,4 @@
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import { fileSafe, readJson, tabsDir } from './files'
@@ -43,15 +44,20 @@ export async function tabClaim($: $): Promise<Claim | null | undefined> {
   return path === null ? undefined : readJson<Claim>($, path)
 }
 
-// Records that this split runs this Claude session, and since when. A reload keeps the time: only a session that
-// is new to the split (a new one, one moved there, or this one after /clear) joins the tab. Checked on every
-// check, so a record anything else overwrote is put right at once.
+// Whether this run has recorded itself in its split. The host keeps it through a reload of this code but not past
+// the process, so a resumed conversation, which keeps its session id, joins its split again as a new arrival.
+const joined = atom({ plugin: 'fudge', key: 'joined' } as const, false)
+
+// Records that this split runs this Claude session, and since when. A reload keeps the time: only a run that is
+// new to the split (a new session, one moved there, this one after /clear or resumed) joins the tab. Checked on
+// every check, so a record anything else overwrote is put right at once.
 export async function joinTab($: $): Promise<void> {
   const where = located()
   const path = where === null ? '' : await splitPath($, where.tab, where.me)
   const own = await $.session.id()
-  if (path === '' || (await readJson<Member>($, path))?.session === own) return
+  if (path === '' || ((await read($, joined)) && (await readJson<Member>($, path))?.session === own)) return
   await $.fs.write(path, JSON.stringify({ session: own, at: await $.clock.now() })).catch(() => undefined)
+  await update($, joined, () => true)
 }
 
 // What a split of this tab says runs in it, or null for nothing (a shell, or a session without Fudge).

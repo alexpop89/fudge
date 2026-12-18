@@ -206,6 +206,17 @@ for (const [why, claim] of [['was closed', { session: 'b', at: NOW_MS - 5000, cl
   })
 }
 
+test('resuming a conversation in the tab where it showed Fudge before opens Fudge again, once', async ($, on) => {
+  // The run before showed Fudge here and then exited: its records name the same session, since a resume keeps the id.
+  const resumed = inTab37({ session: 'own-session', at: NOW_MS - 60_000 })
+  resumed.files![`${TABS}/splits/iterm37-GUID-A.json`] = JSON.stringify({ session: 'own-session', at: NOW_MS - 120_000 })
+  engine(on, cache('working'), resumed)
+  await start($)
+  expect(resumed.opens!.length).toBe(1)
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(resumed.opens!.length).toBe(1)
+})
+
 test('a brand-new split waits for the iTerm2 panel to map it to its tab before deciding', async ($, on) => {
   const split = inTab37(undefined, false)
   engine(on, cache('working'), split)
@@ -432,10 +443,11 @@ test('a new Claude session in a split left of the one showing Fudge leaves it th
 })
 
 test('Fudge stays where /fudge put it until the split showing it closes; then the rightmost split left takes it over', async ($, on) => {
-  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'a', at: NOW_MS - 10_000 })
+  // /fudge put it in a's split, left of this one, once this run had joined the tab, and nothing joined since
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'a', at: NOW_MS })
   engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
   await start($)
-  expect(record.opens!.length).toBe(0) // /fudge put it in a's split, left of this one, and nothing joined since
+  expect(record.opens!.length).toBe(0)
 
   record.files![CACHE] = running(NOW_MS / 1000 + 3, 'b') // a's split closed, and its session with it
   await fileChanged($, `${STATUS}/a.json`)
@@ -444,8 +456,8 @@ test('Fudge stays where /fudge put it until the split showing it closes; then th
 })
 
 test('a Fudge closed with ✕ stays closed until a new Claude session joins the tab', async ($, on) => {
-  // Fudge showed in b before a joined the tab, then stayed there, the rightmost; now you close it.
-  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'b', at: NOW_MS - 30_000 })
+  // This run of b shows Fudge, in the rightmost split; now you close it.
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'b', at: NOW_MS })
   const clock = engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
   await start($)
   const ui = await $.ui.mount(PANE)

@@ -41,6 +41,7 @@ declare module 'claude-code' {
       inBand: boolean
       shownSince: number | null
       decided: boolean
+      joined: boolean
       front: string | null
       listOffset: number
       knowsFocus: boolean

@@ -29,10 +29,16 @@ type Placed = { split: Split; member: Member | null }
 export async function keepPlace($: $, state: Snapshot, found: Found): Promise<void> {
   if (found === 'pending') return // the iTerm2 panel maps a brand-new split within a tick or two
   if (found === null) return openOnce($)
-  const [claim, own] = [await tabClaim($), await $.session.id()]
-  if (claim?.session === own && !claim.closed) return // it's here
-  const live = (await placed($)).filter(({ member }) => member?.session === own || isRunning(state, member?.session))
+  const [claim, own, splits] = [await tabClaim($), await $.session.id(), await placed($)]
+  if (shownHere(claim, own, splits.find(({ split }) => split.id === found.me)?.member)) return
+  const live = splits.filter(({ member }) => member?.session === own || isRunning(state, member?.session))
   if (changedSince(state, claim, live) && pick(live)?.split.id === found.me) await show($, settings().side, false)
+}
+
+// This run shows the tab's Fudge: the claim is this session's, open, and made since it joined this split. One made
+// before is an earlier run of the same conversation, since exited: a resume keeps the session id.
+function shownHere(claim: Claim | null | undefined, own: string, mine: Member | null | undefined): boolean {
+  return claim?.session === own && !claim.closed && (claim.at ?? 0) >= (mine?.at ?? 0)
 }
 
 async function openOnce($: $): Promise<void> {
