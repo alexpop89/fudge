@@ -12,7 +12,8 @@ from typing import Callable, Iterator, List, Optional, Set, Tuple
 from .events import IDLE, WAITING, WORKING
 
 DEFAULT_DIR = Path.home() / ".claude" / "sessions"
-_PANEL_STATUS = {"busy": WORKING, "waiting": WAITING, "idle": IDLE}
+# "shell": the turn ended but a background shell (a build, a test run) still runs, so the session is still working.
+_PANEL_STATUS = {"busy": WORKING, "shell": WORKING, "waiting": WAITING, "idle": IDLE}
 
 
 def pid_alive(pid: int) -> bool:
