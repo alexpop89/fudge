@@ -1,4 +1,4 @@
-"""Reads one Claude Code transcript (~/.claude/projects/<folder>/<session>.jsonl) for the Older conversations list.
+"""Reads Claude Code transcripts (~/.claude/projects/<folder>/<session>.jsonl): Older conversations, background task ends.
 
 These are Claude Code's internal files, not a public API, so every field is treated as optional.
 """

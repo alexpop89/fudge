@@ -37,9 +37,9 @@ def _record_session(payload: dict, env: Mapping[str, str], store: StatusStore) -
 def attended(env: Mapping[str, str]) -> bool:
     """False for a `claude -p` run, which a hook or plugin may start inside a session's terminal: it inherits that
     split's ITERM_SESSION_ID, so recording it would overwrite the split's real session, and forget it when it exits.
-    Claude Code sets CLAUDE_CODE_SESSION_ATTENDED to 0 for every `claude -p`, even one started with it set to 1 (seen
-    on 2.1.353); a version that doesn't set it counts as attended. Such a run's only record is its build row under the
-    session that launched it (builds.py)."""
+    Claude Code set CLAUDE_CODE_SESSION_ATTENDED to 0 for each `claude -p` launched from a headless run's Bash, even
+    one started with it set to 1 (seen on 2.1.353); a version that doesn't set it counts as attended. Such a run's only
+    record is its build row under the session that launched it (builds.py)."""
     return env.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
 
 
