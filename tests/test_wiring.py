@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.seen_store import SeenStore
@@ -27,10 +28,13 @@ from claude_projects.server import Asset
 from claude_projects.wiring import Services, assets_digest, build_routes, load_assets
 from tests.support import (IDLE_SCREEN, FakeApp, FakeSession, FakeTab, FakeWindow, FakeTabFactory, claude_session,
                            cli_user, http_request, write_transcript)
+from tests.test_transcripts import end_notice
 
 CLI_ID = "11111111-1111-4111-8111-111111111111"
 SDK_ID = "22222222-2222-4222-8222-222222222222"
 LIVE_ID = "33333333-3333-4333-8333-333333333333"
+LAUNCHER_ID = "44444444-4444-4444-8444-444444444444"
+BUILD_ID = "55555555-5555-4555-8555-555555555555"
 
 
 class FakeClaudeSession(FakeSession):
@@ -125,6 +129,32 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(a["type"], a["description"]) for a in agents], [("Explore", "Map hooks")])
         handle({"hook_event_name": "SubagentStop", "agent_id": "a1"}, env, self.store)
         self.assertEqual((await self.sessions())["S-BYTE"]["agents"], [])
+
+    async def test_a_headless_build_shows_under_the_session_that_launched_it_until_it_is_gone(self):
+        self.pawpy.write_entry(sessionId=LAUNCHER_ID)
+        build_registry = self.tmp_sessions() / "9400.json"
+        build_registry.write_text(json.dumps({"pid": 9400, "sessionId": BUILD_ID}))
+        headless = {"ITERM_SESSION_ID": "w0t0p0:S-PAWPY", "CLAUDE_CODE_SESSION_ATTENDED": "0", "FUDGE_LAUNCHED_BY": LAUNCHER_ID}
+        with mock.patch("claude_projects.builds.time") as builds_clock, mock.patch("claude_projects.subagents.time") as agents_clock:
+            builds_clock.time.return_value, agents_clock.time.return_value = 100.0, 200.0
+            handle({"hook_event_name": "SessionStart", "session_id": BUILD_ID, "cwd": "/Users/me/work/background-work-rows"}, headless, self.store)
+            handle({"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "Explore"}, {"ITERM_SESSION_ID": "w0t0p0:S-PAWPY"}, self.store)
+        sessions = await self.sessions()
+        self.assertEqual([(a["type"], a["description"]) for a in sessions["S-PAWPY"]["agents"]], [("build", "background-work-rows"), ("Explore", "")])
+        self.assertEqual(sessions["S-BYTE"]["agents"], [])  # no conversation id to look under
+        build_registry.unlink()  # a build that crashed leaves its file, but no live Claude
+        self.assertEqual([a["type"] for a in (await self.sessions())["S-PAWPY"]["agents"]], ["Explore"])
+
+    async def test_a_background_shell_shows_under_its_session_until_the_transcript_records_its_end(self):
+        self.pawpy.write_entry(sessionId=LAUNCHER_ID)
+        prompt = cli_user("run the tests", cwd=str(self.workdir))
+        transcript = write_transcript(self.projects, LAUNCHER_ID, [prompt])
+        started = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": LAUNCHER_ID, "transcript_path": str(transcript),
+                   "tool_input": {"command": "npm test", "description": "Run the tests"}, "tool_response": {"backgroundTaskId": "b1"}}
+        handle(started, {"ITERM_SESSION_ID": "w0t0p0:S-PAWPY"}, self.store)
+        self.assertEqual([(a["type"], a["description"]) for a in (await self.sessions())["S-PAWPY"]["agents"]], [("shell", "Run the tests")])
+        write_transcript(self.projects, LAUNCHER_ID, [prompt, end_notice("b1")])  # no turn ends, so no Stop reaches the hook
+        self.assertEqual((await self.sessions())["S-PAWPY"]["agents"], [])
 
     async def test_state_carries_plan_usage_from_the_status_line_cache(self):
         status, _, body = await http_request(self.base + "state")

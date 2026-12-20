@@ -3,16 +3,18 @@
 An attended session names itself to everything it launches: at SessionStart it appends an export of its own id to the
 file Claude Code hands that hook, which Claude sources before each Bash command, so a run started from that session's
 Bash inherits LAUNCHER_ENV. The run's own hooks read it and file the run under status/builds/<launcher id>/, apart from
-the launcher's own records, which its turn ends prune and its SessionStart clears.
+the launcher's own records, which its turn ends prune and its SessionStart clears. A reader lists them under the
+launcher's conversation id (running_builds), so every panel finds them whatever key it uses for the session.
 """
 from __future__ import annotations
 
 import contextlib
 import time
 from pathlib import PurePath
-from typing import Mapping
+from typing import Callable, List, Mapping, Set
 
 from .status_store import StatusStore
+from .subagents import running_agents
 from .transcripts import is_session_id
 
 LAUNCHER_ENV = "FUDGE_LAUNCHED_BY"
@@ -40,6 +42,14 @@ def track_build(payload: dict, env: Mapping[str, str], store: StatusStore) -> No
     if is_session_id(launcher) and is_session_id(build):
         with contextlib.suppress(OSError):
             _file_or_remove(payload, store.child(_FOLDER).child(launcher), build)
+
+
+def running_builds(store: StatusStore, launcher: str, live_ids: Callable[[], Set[str]]) -> List[dict]:
+    """The builds filed under a launcher that Claude still lists as running, as rows like a subagent's; store is the
+    status root. The registry is asked only when there are rows, and a build that ended without its SessionEnd is hidden."""
+    rows = running_agents(store.child(_FOLDER).child(launcher)) if is_session_id(launcher) else []
+    live = live_ids() if rows else set()
+    return [row for row in rows if row["id"] in live]
 
 
 def _file_or_remove(payload: dict, builds: StatusStore, build: str) -> None:

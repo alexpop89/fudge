@@ -4,7 +4,7 @@ import { formatAge } from "./older.js";
 export function agentList(session) {
   const count = session.agents?.length ?? 0;
   if (!count) return null;
-  const label = `${count} background agent${count === 1 ? "" : "s"} of ${session.name}`;
+  const label = `${count} background task${count === 1 ? "" : "s"} of ${session.name}`;
   return el("ul", { className: "agents", attrs: { "aria-label": label } }, session.agents.map(agentItem));
 }
 
