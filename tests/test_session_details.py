@@ -5,8 +5,7 @@ from pathlib import Path
 from claude_projects.session_details import Details, DetailsLookup
 from claude_projects.status_store import StatusStore
 from claude_projects.view_model import SessionSnapshot
-from tests.support import FakeRegistry, FakeStore, write_transcript
-from tests.test_transcripts import SID, end_notice
+from tests.support import SID, FakeRegistry, FakeStore, end_notice, write_transcript
 
 SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", "⌘1", pid=42)
 USER_ENTRY = {"status": "busy", "cwd": "/p/pawpy", "name": "pawpy general fixes", "nameSource": "user"}
@@ -103,7 +102,7 @@ class FinishedShellsTest(unittest.TestCase):
         return DetailsLookup(self.store, FakeRegistry({42: entry}), FakeSeen()).details_for(SNAPSHOT)
 
     def test_a_shell_the_transcript_says_ended_goes_from_the_readers_folder_and_the_conversations(self):
-        # F-BWR-007: the reader also prunes the conversation's own folder, so the shell cannot reappear in another panel
+        # the reader also prunes the conversation's own folder, so the shell cannot reappear in another panel
         for key, task_id in (("s1", "b1"), (SID, "b1"), ("s1", "b2")):
             self.shell(key, task_id)
         result = self.details(dict(USER_ENTRY, sessionId=SID))

@@ -3,17 +3,7 @@ import unittest
 from pathlib import Path
 
 from claude_projects.transcripts import Conversation, ended_tasks, is_session_id, read_conversation, read_conversation_fast, user_prompts
-from tests.support import cli_user, folder_name, write_transcript
-
-SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
-
-
-def end_notice(task_id, status="completed", operation="enqueue"):
-    """The line Claude Code 2.1.353 writes to the transcript when a background task ends, idle or busy."""
-    content = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>toolu_01N6x</tool-use-id>\n"
-               f"<output-file>/private/tmp/claude-501/tasks/{task_id}.output</output-file>\n<status>{status}</status>\n"
-               f'<summary>Background command "npm test" {status}</summary>\n</task-notification>')
-    return {"type": "queue-operation", "operation": operation, "timestamp": "2026-12-18T10:00:39.452Z", "sessionId": SID, "content": content}
+from tests.support import SID, cli_user, end_notice, folder_name, write_transcript
 
 
 class ReadConversationTest(unittest.TestCase):
@@ -194,7 +184,7 @@ class EndedTasksTest(unittest.TestCase):
         self.assertEqual(self.ended([prompt, quoted, monitor_event, removed, end_notice("b1")]), {"b1"})
 
     def test_a_line_that_does_not_parse_does_not_hide_the_notices_around_it(self):
-        # F-BWR-010: a queue-operation line that fails to parse (Claude mid-write) is skipped, not fatal to the scan
+        # a queue-operation line that fails to parse (Claude mid-write) is skipped, not fatal to the scan
         for broken in ('{"type":"queue-operation","operation":"enqueue","content":"<task-notif', '[{"type":"queue-operation"}]'):
             with self.subTest(broken=broken):
                 self.assertEqual(self.ended([end_notice("b1"), broken, end_notice("b2")]), {"b1", "b2"})

@@ -7,8 +7,7 @@ from unittest import mock
 from claude_projects.status_store import StatusStore
 from claude_projects.subagents import forget_finished, running_agents, track
 from claude_projects.transcripts import ended_tasks
-from tests.support import write_transcript
-from tests.test_transcripts import SID, end_notice
+from tests.support import SID, end_notice, write_transcript
 
 
 def start(agent_id, agent_type="Explore"):
@@ -202,7 +201,7 @@ class ForgetFinishedTest(unittest.TestCase):
         (store or self.agents).write(name, dict({"type": kind, "started": 1.0}, **fields))
 
     def test_forgets_the_shells_whose_end_the_transcript_records_and_nothing_else(self):
-        # F-BWR-001: a shell row ends on the transcript's own end notice, whatever else the session still runs
+        # a shell row ends on the transcript's own end notice, whatever else the session still runs
         transcript = str(write_transcript(self.dir, SID, [end_notice("b1"), end_notice("a1")]))
         for name, kind in (("b1", "shell"), ("b2", "shell"), ("a1", "Explore")):
             self.record(name, kind, transcript=transcript)

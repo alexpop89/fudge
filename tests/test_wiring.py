@@ -27,8 +27,7 @@ from claude_projects.view_model import ViewBuilder
 from claude_projects.server import Asset
 from claude_projects.wiring import Services, assets_digest, build_routes, load_assets
 from tests.support import (IDLE_SCREEN, FakeApp, FakeSession, FakeTab, FakeWindow, FakeTabFactory, claude_session,
-                           cli_user, http_request, write_transcript)
-from tests.test_transcripts import end_notice
+                           cli_user, end_notice, http_request, write_transcript)
 
 CLI_ID = "11111111-1111-4111-8111-111111111111"
 SDK_ID = "22222222-2222-4222-8222-222222222222"

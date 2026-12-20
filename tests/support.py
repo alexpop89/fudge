@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 RULE = "─" * 100
+SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
 
 # The bottom of a real idle Claude Code screen, captured from iTerm2 (NUL padding included).
 IDLE_SCREEN = [
@@ -161,6 +162,14 @@ def cli_user(text="hello", **fields):
     """A first user record as Claude Code's interactive CLI writes it."""
     record = {"type": "user", "entrypoint": "cli", "cwd": "/Users/me/p/pawpy", "message": {"role": "user", "content": text}}
     return dict(record, **fields)
+
+
+def end_notice(task_id, status="completed", operation="enqueue"):
+    """The line Claude Code 2.1.353 writes to the transcript when a background task ends, idle or busy."""
+    content = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>toolu_01N6x</tool-use-id>\n"
+               f"<output-file>/private/tmp/claude-501/tasks/{task_id}.output</output-file>\n<status>{status}</status>\n"
+               f'<summary>Background command "npm test" {status}</summary>\n</task-notification>')
+    return {"type": "queue-operation", "operation": operation, "timestamp": "2026-12-18T10:00:39.452Z", "sessionId": SID, "content": content}
 
 
 def folder_name(path):

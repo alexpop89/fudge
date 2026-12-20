@@ -17,6 +17,7 @@ _TITLE_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle"}
 _USER_MARK, _TITLE_MARKS, _CWD_MARK = '"type":"user"', ('"type":"custom-title"', '"type":"ai-title"'), '"cwd":'
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")  # how Claude Code turns the folder it was started in into a transcript folder name
 _PROMPT_CHARS, _TITLE_CHARS, UNTITLED = 200, 80, "Untitled conversation"
+_TAIL_BYTES = 1 << 20  # how much of a transcript's end is read: Claude re-writes titles and task end notices there, and the file grows without bound
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ def read_conversation(path) -> Optional[Conversation]:
     return scan.conversation(*_named(path))
 
 
-def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = 1 << 20) -> Optional[Conversation]:
+def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = _TAIL_BYTES) -> Optional[Conversation]:
     """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt
     sits near the start and Claude keeps re-writing the latest titles near the end. A title given long ago in a
     file that grew a lot since can be missed; open sessions take their names from Claude's registry instead."""
@@ -60,7 +61,7 @@ def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, ta
     return _Scan.of(lines).conversation(*_named(path))
 
 
-def ended_tasks(path, tail: int = 1 << 20) -> Set[str]:
+def ended_tasks(path, tail: int = _TAIL_BYTES) -> Set[str]:
     """The ids of the background tasks Claude's end notices name, read from the last `tail` bytes of a transcript.
     Claude writes one when a task finishes, fails or is stopped, also while the session idles with no turn running.
     These are internal lines, so whatever does not read as a notice is skipped and an unreadable file names nothing."""
@@ -79,7 +80,7 @@ def _tail_lines(path, tail: int) -> List[bytes]:
 
 
 def _ended_task(line: bytes) -> Optional[str]:
-    """One half-written line must not blank every notice, so a line that fails to parse is skipped (F-BWR-010)."""
+    """One half-written line must not blank every notice, so a line that fails to parse is skipped."""
     try:
         record = json.loads(line) if _QUEUE_MARK in line else None
     except (ValueError, RecursionError):
