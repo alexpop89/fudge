@@ -4,8 +4,14 @@ __pycache__/
 
 # local working files
 .auto-update
-.claude/
+.claude/*
+!.claude/CLAUDE.md
 docs/plans/
 
 # written by Claude Code when it loads the plugin
 plugin/.claude-plugin/types/
+
+# sfaw-maestro plugin runtime files
+.worktrees/
+docs/diagnostics/
+.claude/handlebar/
