@@ -6,6 +6,7 @@ import os
 import sys
 from typing import List, Mapping, Optional
 
+from .builds import name_launcher, track_build
 from .events import END, status_for
 from .status_store import StatusStore, default_dir
 from .subagents import track
@@ -20,7 +21,13 @@ def iterm_session_guid(env: Mapping[str, str]) -> Optional[str]:
 
 def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     if not attended(env):
+        track_build(payload, env, store)  # being listed under the session that launched it is all a headless run may do
         return
+    _record_session(payload, env, store)
+    name_launcher(payload, env)  # last: a failure here loses no status
+
+
+def _record_session(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     record = _status_record(payload, env)
     for key in session_keys(payload, env):
         _update_status(store, key, record)
