@@ -1,8 +1,12 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from claude_projects.session_details import Details, DetailsLookup
+from claude_projects.status_store import StatusStore
 from claude_projects.view_model import SessionSnapshot
-from tests.support import FakeRegistry, FakeStore
+from tests.support import FakeRegistry, FakeStore, write_transcript
+from tests.test_transcripts import SID, end_notice
 
 SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", "⌘1", pid=42)
 USER_ENTRY = {"status": "busy", "cwd": "/p/pawpy", "name": "pawpy general fixes", "nameSource": "user"}
@@ -78,6 +82,39 @@ class DetailsLookupTest(unittest.TestCase):
     def test_lists_the_sessions_running_subagents(self):
         agents = {"a1": {"type": "Explore", "started": 100.0}}
         self.assertEqual([agent["id"] for agent in details(agents=agents).agents], ["a1"])
+
+
+class FinishedShellsTest(unittest.TestCase):
+    """A real status folder, with the transcript that holds Claude's end notices beside it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.store = StatusStore(self.dir / "status")
+        self.transcript = str(write_transcript(self.dir, SID, [end_notice("b1")]))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def shell(self, key, task_id):
+        self.store.child(key).write(task_id, {"type": "shell", "started": 1.0, "transcript": self.transcript})
+
+    def details(self, entry):
+        return DetailsLookup(self.store, FakeRegistry({42: entry}), FakeSeen()).details_for(SNAPSHOT)
+
+    def test_a_shell_the_transcript_says_ended_goes_from_the_readers_folder_and_the_conversations(self):
+        # F-BWR-007: the reader also prunes the conversation's own folder, so the shell cannot reappear in another panel
+        for key, task_id in (("s1", "b1"), (SID, "b1"), ("s1", "b2")):
+            self.shell(key, task_id)
+        result = self.details(dict(USER_ENTRY, sessionId=SID))
+        self.assertEqual([agent["id"] for agent in result.agents], ["b2"])
+        self.assertEqual(list(self.store.child("s1").records()), ["b2"])
+        self.assertEqual(self.store.child(SID).records(), {})
+
+    def test_a_session_with_no_known_conversation_prunes_only_its_own_folder(self):
+        self.shell("s1", "b1")
+        self.assertEqual(self.details(USER_ENTRY).agents, ())
+        self.assertEqual(self.store.child("s1").records(), {})
 
 
 if __name__ == "__main__":
