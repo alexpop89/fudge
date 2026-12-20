@@ -6,6 +6,7 @@ import os
 import sys
 from typing import List, Mapping, Optional
 
+from .builds import name_launcher, track_build
 from .events import END, status_for
 from .status_store import StatusStore, default_dir
 from .subagents import track
@@ -20,7 +21,13 @@ def iterm_session_guid(env: Mapping[str, str]) -> Optional[str]:
 
 def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     if not attended(env):
+        track_build(payload, env, store)  # being listed under the session that launched it is all a headless run may do
         return
+    _record_session(payload, env, store)
+    name_launcher(payload, env)  # last: a failure here loses no status
+
+
+def _record_session(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     record = _status_record(payload, env)
     for key in session_keys(payload, env):
         _update_status(store, key, record)
@@ -30,7 +37,9 @@ def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
 def attended(env: Mapping[str, str]) -> bool:
     """False for a `claude -p` run, which a hook or plugin may start inside a session's terminal: it inherits that
     split's ITERM_SESSION_ID, so recording it would overwrite the split's real session, and forget it when it exits.
-    Claude Code sets CLAUDE_CODE_SESSION_ATTENDED to 0 for those; a version that doesn't set it counts as attended."""
+    Claude Code set CLAUDE_CODE_SESSION_ATTENDED to 0 for each `claude -p` launched from a headless run's Bash, even
+    one started with it set to 1 (seen on 2.1.353); a version that doesn't set it counts as attended. Such a run's only
+    record is its build row under the session that launched it (builds.py)."""
     return env.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
 
 

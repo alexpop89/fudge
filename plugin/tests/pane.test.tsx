@@ -10,16 +10,16 @@ const VIEW = { isFocused: false, scroll: { offset: 0, bodyRows: 30 }, view: {} }
 const PANE = { plugin: 'fudge', component: 'Pane', requestId: 'fudge', surface: 'terminal', props: { ...VIEW, title: 'Fudge', bodyColumns: 48, placement: 'dock' } } as const
 const BAND = { plugin: 'fudge', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 }, view: {} } } as const
 
-function session(id: string, name: string, status: string) {
-  return { id, name, status, since: NOW_MS / 1000 - 120, pinned: false, conversation: id, agents: [] }
+function session(id: string, name: string, status: string, agents: object[] = []) {
+  return { id, name, status, since: NOW_MS / 1000 - 120, pinned: false, conversation: id, agents }
 }
 
-function cache(statusOfB: string, itermPanel = true) {
+function cache(statusOfB: string, itermPanel = true, agentsOfB: object[] = []) {
   const closed = { id: 'c', name: 'old checkout bug', status: 'closed', since: null, pinned: true, conversation: 'c', updated: NOW_MS / 1000 - 3600, agents: [] }
   return JSON.stringify({
     at: NOW_MS / 1000,
     iterm_panel: itermPanel,
-    projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: [session('a', 'fix login redirect', 'waiting'), session('b', 'add rate limiting', statusOfB), closed] }],
+    projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: [session('a', 'fix login redirect', 'waiting'), session('b', 'add rate limiting', statusOfB, agentsOfB), closed] }],
     usage: { as_of: NOW_MS / 1000 - 60, limits: [{ label: 'Week', percent: 21, resets_at: NOW_MS / 1000 + 86400, runs_out_at: null }] },
   })
 }
@@ -107,6 +107,17 @@ test('the pane shows what needs you, every session and the week usage', async ($
   expect((await ui.find({ type: 'Text', text: /^Needs you/ }))?.text).toBe('Needs you')
   expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('add rate limiting')
   expect((await ui.find({ type: 'Text', text: /Week/ }))?.text).toContain('21%')
+  await ui.unmount()
+})
+
+test('a session\'s background shells and the builds it launched show under it like its subagents', async ($, on) => {
+  const row = (id: string, type: string, description: string, age: number) => ({ id, type, description, started: NOW_MS / 1000 - age, parked: false })
+  engine(on, cache('working', true, [row('b1', 'shell', 'npm test', 90), row('9b0d2c51', 'build', 'background-work-rows', 30)]))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Text', text: /↳ npm test/ }))?.text).toContain('↳ npm test')
+  expect((await ui.find({ type: 'Text', text: /↳ background-work-rows/ }))?.text).toContain('↳ background-work-rows')
   await ui.unmount()
 })
 

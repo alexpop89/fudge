@@ -11,6 +11,7 @@ from claude_projects.status_store import DIR_ENV, StatusStore
 
 GUID = "793BECAB-36D3-4E13-B4D1-D6846093154C"
 CLAUDE_ID = "38185197-ecb0-41dd-9ec7-1703134e950f"
+BUILD_ID = "9b0d2c51-5f4e-4f55-8a53-0c0e2a7f1d11"
 ITERM_ENV = {"ITERM_SESSION_ID": f"w0t5p0:{GUID}"}
 SCRIPT = Path(__file__).resolve().parent.parent / "record_status.py"
 
@@ -93,6 +94,35 @@ class HandleTest(unittest.TestCase):
         handle({"hook_event_name": "SessionEnd"}, ITERM_ENV, self.store)
         self.assertIsNone(self.store.read(GUID))
 
+    def test_a_headless_run_launched_from_the_session_is_filed_as_its_build_and_changes_nothing_else(self):
+        handle({"hook_event_name": "UserPromptSubmit", "cwd": "/p", "session_id": CLAUDE_ID}, ITERM_ENV, self.store)
+        start = {"hook_event_name": "SubagentStart", "session_id": CLAUDE_ID, "agent_id": "a1", "agent_type": "Explore"}
+        handle(start, ITERM_ENV, self.store)
+        env_file = Path(self.tmp.name) / "env.sh"
+        env_file.write_text("")
+        headless = dict(ITERM_ENV, CLAUDE_CODE_SESSION_ATTENDED="0", FUDGE_LAUNCHED_BY=CLAUDE_ID, CLAUDE_ENV_FILE=str(env_file))
+        launcher = self.launcher_files()
+        steps = [("SessionStart", True), ("UserPromptSubmit", True), ("Stop", True), ("SessionEnd", False)]
+        for event, listed in steps:
+            handle({"hook_event_name": event, "cwd": "/p/build", "session_id": BUILD_ID, "background_tasks": []}, headless, self.store)
+            with self.subTest(event=event):
+                self.assertEqual(self.launcher_files(), launcher)
+                self.assertEqual(self.store.child("builds").child(CLAUDE_ID).read(BUILD_ID) is not None, listed)
+        self.assertEqual(env_file.read_text(), "")  # a headless run never exports
+
+    def test_an_attended_session_start_names_the_session_to_what_it_launches(self):
+        env_file = Path(self.tmp.name) / "env.sh"
+        env_file.write_text("export KEPT=1")
+        env = dict(ITERM_ENV, CLAUDE_ENV_FILE=str(env_file))
+        handle({"hook_event_name": "SessionStart", "cwd": "/p", "session_id": CLAUDE_ID}, env, self.store)
+        self.assertEqual(env_file.read_text().splitlines(), ["export KEPT=1", f"export FUDGE_LAUNCHED_BY={CLAUDE_ID}"])
+        self.assertEqual(self.store.read(CLAUDE_ID)["status"], "idle")
+
+    def launcher_files(self):
+        """Every record outside builds/, byte for byte: any rewrite of one shows."""
+        root = Path(self.tmp.name)
+        return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*.json") if "builds" not in path.parts}
+
 
 class HookScriptIntegrationTest(unittest.TestCase):
     """Runs record_status.py the way Claude Code does: JSON on stdin, env vars set."""
@@ -101,7 +131,8 @@ class HookScriptIntegrationTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = dict(os.environ, **ITERM_ENV, **{DIR_ENV: self.tmp.name})
         self.env.pop("CLAUDE_PROJECT_DIR", None)
-        self.env.pop("CLAUDE_CODE_SESSION_ATTENDED", None)  # run from a headless claude -p, it would be 0
+        for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_ENV_FILE", "FUDGE_LAUNCHED_BY"):
+            self.env.pop(name, None)  # run from a session's Bash or a headless claude -p, these would be set and could write a real env file
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -134,6 +165,14 @@ class HookScriptIntegrationTest(unittest.TestCase):
         blocker.write_text("")
         result = self.run_hook('{"hook_event_name": "Stop"}', dict(self.env, **{DIR_ENV: str(blocker / "status")}))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_a_session_start_whose_env_file_cannot_be_written_still_records_the_session(self):
+        missing = Path(self.tmp.name) / "missing"
+        env = dict(self.env, CLAUDE_ENV_FILE=str(missing / "env.sh"))
+        result = self.run_hook(json.dumps({"hook_event_name": "SessionStart", "cwd": "/p", "session_id": CLAUDE_ID}), env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual(self.status(), "idle")
+        self.assertFalse(missing.exists())
 
 
 if __name__ == "__main__":

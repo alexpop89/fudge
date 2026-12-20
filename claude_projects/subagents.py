@@ -3,15 +3,22 @@
 An agent that starts a background command (a long test run, a build) may stop to wait for it. Claude reports
 that stop like a finished agent, so the agent's record remembers its commands and is kept as "parked" while
 one of them still runs. Claude sends "started" again when the agent wakes up.
+
+A background command the session itself starts is a "shell" record, named by its task id and keeping the transcript
+that will say when it ends. Claude lists it at each turn end while it runs, like an agent; between turns the
+transcript's end notice for its task is what ends it (forget_finished).
 """
 from __future__ import annotations
 
+import contextlib
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .status_store import StatusStore
+from .transcripts import ended_tasks
 
 _RUNNING = frozenset({"running", "pending"})
+_SHELL = "shell"
 
 
 def track(payload: dict, agents: StatusStore) -> None:
@@ -46,9 +53,53 @@ def _start(payload: dict, agents: StatusStore) -> None:
 
 def _command_started(payload: dict, agents: StatusStore) -> None:
     agent_id, command_id = payload.get("agent_id"), _background_task_id(payload)
+    if command_id and not agent_id and payload.get("tool_name") == "Bash":
+        _shell_started(payload, command_id, agents)
+    else:
+        _agent_waits(agent_id, command_id, agents)
+
+
+def _agent_waits(agent_id: Optional[str], command_id: Optional[str], agents: StatusStore) -> None:
     record = agents.read(agent_id) if agent_id and command_id else None
     if record is not None:
         agents.write(agent_id, dict(record, waiting_on=[*_commands(record), command_id]))
+
+
+def _shell_started(payload: dict, task_id: str, agents: StatusStore) -> None:
+    record = {"type": _SHELL, "description": _shell_text(payload), "started": time.time(),
+              "transcript": payload.get("transcript_path")}
+    with contextlib.suppress(ValueError):  # a task id the store cannot name is not recorded; the hook must not fail
+        agents.write(task_id, record)
+
+
+def _shell_text(payload: dict) -> str:
+    """Bash's own description of the command, else the command's first line."""
+    fields = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    texts = (fields.get("description"), _first_line(fields.get("command")))
+    return next((text.strip() for text in texts if isinstance(text, str) and text.strip()), "")
+
+
+def _first_line(command) -> str:
+    lines = command.strip().splitlines() if isinstance(command, str) else []
+    return lines[0] if lines else ""
+
+
+def forget_finished(*folders: StatusStore) -> None:
+    """Deletes the shell records whose task Claude's transcript says has ended: nothing else tells a panel that a
+    shell ended while the session idles, because no turn ends, whatever other shell still runs.
+    It deletes, not hides, so a row cannot come back once its notice has left the part of the transcript read.
+    Each distinct transcript is read once, and none when the folders hold no shell."""
+    shells = [(folder, task_id, path) for folder in folders for task_id, path in _shells(folder)]
+    ended = {path: ended_tasks(path) for path in {path for _, _, path in shells}}
+    for folder, task_id, path in shells:
+        if task_id in ended[path]:
+            folder.delete(task_id)
+
+
+def _shells(folder: StatusStore) -> List[Tuple[str, str]]:
+    """(task id, transcript) of each shell record that names a transcript."""
+    return [(task_id, record["transcript"]) for task_id, record in folder.records().items()
+            if record.get("type") == _SHELL and isinstance(record.get("transcript"), str)]
 
 
 def _background_task_id(payload: dict) -> Optional[str]:
@@ -102,7 +153,7 @@ def _commands(record: dict) -> List[str]:
 
 def _description(task: Optional[dict], record: dict) -> str:
     text = task.get("description") if task else record.get("description")
-    return text if isinstance(text, str) else ""
+    return " ".join(text.split()) if isinstance(text, str) else ""  # one line: a newline would draw over the next row
 
 
 def _save(agents: StatusStore, agent_id: str, record: Optional[dict]) -> None:

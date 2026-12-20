@@ -6,7 +6,7 @@
 
 A sidebar for iTerm2 that keeps track of every Claude Code session you have open.
 
-When you run several Claude Code sessions at once, the hard part is knowing which one needs you right now. Fudge lives in iTerm2's toolbelt and answers that at a glance: what's waiting on you, what finished while you were looking elsewhere, which background agents are still running, and how much of your weekly plan you've used.
+When you run several Claude Code sessions at once, the hard part is knowing which one needs you right now. Fudge lives in iTerm2's toolbelt and answers that at a glance: what's waiting on you, what finished while you were looking elsewhere, what each session still has running in the background, and how much of your weekly plan you've used.
 
 ```
  Needs you                                 1
@@ -34,7 +34,7 @@ Inspired by [Herdr](https://herdr.dev), built for people who'd rather stay in iT
 - **Sessions grouped by project.** Every Claude Code session in iTerm2, grouped by the git repository it runs in, with its status: working, waiting on you, finished, or idle. Click one to jump to its tab.
 - **Needs you.** Sessions waiting on you (a question, a permission prompt, a plan to approve) are listed at the top, longest wait first. Their tab turns red, and you get a notification. Clicking the notification takes you to the session.
 - **Finished.** A session that finishes a turn while you're looking at another tab moves to Finished and its tab turns green, until you look at it.
-- **Background agents.** Subagents a session starts show up under it with their task and how long they've been running. An agent waiting on its own background command (a test run, a build) stays listed as *waiting* until it's really done.
+- **Background work.** What a session has running in the background shows up under it, with how long it's been running: the subagents it starts, with their task; the commands it runs in the background itself, such as a test run or a dev server; and the headless `claude -p` runs it launches, such as a background build, by the name of the folder each one works in. Each row goes away when its work ends. An agent waiting on its own background command (a test run, a build) stays listed as *waiting* until it's really done.
 - **Pins.** Right-click any conversation, open or closed, and pin it. It stays under its project until you unpin it, and a closed one resumes in a new tab with a double-click.
 - **Older conversations.** Search your past conversations and resume any of them in a new tab.
 - **Names.** Rename a session from the panel (F2), and conversations you never named get a name automatically after five minutes. A name you give always wins.
@@ -119,7 +119,7 @@ Fudge can also run inside the terminal itself, as a text panel in a pane next to
 ~/.config/fudge/fudge
 ```
 
-It lists every Claude Code session on your Mac, whatever terminal it runs in, with Needs you, Finished, background agents, pins, Older conversations and usage, and it sends notifications through macOS. Keys: arrows to move, Enter to open (with the iTerm2 panel running, that switches to the session's tab, or opens a closed conversation in a new one), `p` to pin or unpin, `/` to search older conversations, `q` to quit. The mouse works too.
+It lists every Claude Code session on your Mac, whatever terminal it runs in, with Needs you, Finished, background work, pins, Older conversations and usage, and it sends notifications through macOS. Keys: arrows to move, Enter to open (with the iTerm2 panel running, that switches to the session's tab, or opens a closed conversation in a new one), `p` to pin or unpin, `/` to search older conversations, `q` to quit. The mouse works too.
 
 Outside iTerm2 it can't switch you to a session's tab, rename sessions or colour tabs, so a few things work differently:
 
@@ -152,14 +152,16 @@ Without it, update with `git pull` in the install folder. Fudge notices the new 
 Everything stays on your Mac.
 
 - The panel is served from a small web server bound to `127.0.0.1`, behind a random token that only the iTerm2 panel knows.
-- Fudge reads Claude Code's own files in `~/.claude` (the session registry and transcripts) and never writes to them. The only Claude Code file it changes is `settings.json`, at install and uninstall.
-- Its own files live in `~/.cache/claude-projects` (session status, readable only by you) and `~/.local/state/claude-projects/pins.json` (your pins).
+- Fudge reads Claude Code's own files in `~/.claude` (the session registry and transcripts, including the last part of a session's transcript while its background commands run, to see when each one finishes) and never writes to them. The only Claude Code files it changes are `settings.json`, at install and uninstall, and, as each session starts, the environment file Claude Code hands Fudge's hook for it (`CLAUDE_ENV_FILE`), where it adds one line, `export FUDGE_LAUNCHED_BY=<session id>`, so the `claude -p` runs that session launches can name it.
+- Its own files live in `~/.cache/claude-projects` (each session's status and background work, readable only by you) and `~/.local/state/claude-projects/pins.json` (your pins).
 - **Automatic naming** is the one feature that talks to a model: it runs `claude -p --model haiku` with the prompts you typed in that conversation to suggest a name. It uses your own Claude login, and each name is one small request.
 - **The usage footer** makes no network calls of its own. It reads `~/.claude/.usage-cache.json`, which some status line scripts write (for example ContextBricks). Without that file, the footer stays hidden.
 
 ## Good to know
 
 - Fudge types into a terminal only to rename a session, and only when Claude is idle at an empty prompt, so it never interferes with a question or a half-written message.
+- A `claude -p` run shows under the session that launched it when it runs with `CLAUDE_CODE_SESSION_ATTENDED=0` and was started from that session's own commands. A session tells the runs it launches who it is when it starts, so one started before Fudge did that lists them only after a restart.
+- `claude -p` runs that a hook or another plugin starts aren't listed, and one started as a background command shows twice, once as the command and once as the run. After a `/clear` the session is a new conversation, so the runs it launched before stop showing.
 - Finished is shared by every Fudge panel and survives restarts. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
 - If the panel ever says it can't reach the script, check **Scripts > Manage > Console** in iTerm2 for errors.
 
