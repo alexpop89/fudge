@@ -18,7 +18,7 @@ from .status_store import StatusStore
 from .transcripts import ended_tasks
 
 _RUNNING = frozenset({"running", "pending"})
-SHELL = "shell"
+_SHELL = "shell"
 
 
 def track(payload: dict, agents: StatusStore) -> None:
@@ -66,10 +66,10 @@ def _agent_waits(agent_id: Optional[str], command_id: Optional[str], agents: Sta
 
 
 def _shell_started(payload: dict, task_id: str, agents: StatusStore) -> None:
-    path = payload.get("transcript_path")
-    record = {"type": SHELL, "description": _shell_text(payload), "started": time.time()}
+    record = {"type": _SHELL, "description": _shell_text(payload), "started": time.time(),
+              "transcript": payload.get("transcript_path")}
     with contextlib.suppress(ValueError):  # a task id the store cannot name is not recorded; the hook must not fail
-        agents.write(task_id, dict(record, transcript=path) if isinstance(path, str) else record)
+        agents.write(task_id, record)
 
 
 def _shell_text(payload: dict) -> str:
@@ -86,7 +86,7 @@ def _first_line(command) -> str:
 
 def forget_finished(*folders: StatusStore) -> None:
     """Deletes the shell records whose task Claude's transcript says has ended: nothing else tells a panel that a
-    shell ended while the session idles, because no turn ends, whatever other shell still runs (F-BWR-001).
+    shell ended while the session idles, because no turn ends, whatever other shell still runs.
     It deletes, not hides, so a row cannot come back once its notice has left the part of the transcript read.
     Each distinct transcript is read once, and none when the folders hold no shell."""
     shells = [(folder, task_id, path) for folder in folders for task_id, path in _shells(folder)]
@@ -99,7 +99,7 @@ def forget_finished(*folders: StatusStore) -> None:
 def _shells(folder: StatusStore) -> List[Tuple[str, str]]:
     """(task id, transcript) of each shell record that names a transcript."""
     return [(task_id, record["transcript"]) for task_id, record in folder.records().items()
-            if record.get("type") == SHELL and isinstance(record.get("transcript"), str)]
+            if record.get("type") == _SHELL and isinstance(record.get("transcript"), str)]
 
 
 def _background_task_id(payload: dict) -> Optional[str]:
@@ -153,7 +153,7 @@ def _commands(record: dict) -> List[str]:
 
 def _description(task: Optional[dict], record: dict) -> str:
     text = task.get("description") if task else record.get("description")
-    return text if isinstance(text, str) else ""
+    return " ".join(text.split()) if isinstance(text, str) else ""  # one line: a newline would draw over the next row
 
 
 def _save(agents: StatusStore, agent_id: str, record: Optional[dict]) -> None:

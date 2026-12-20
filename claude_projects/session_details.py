@@ -42,7 +42,7 @@ class DetailsLookup:
 
     def _running(self, session_id: str, conversation: str) -> Tuple[dict, ...]:
         """The session's background work. The hook files each shell under the session's key and under its
-        conversation's, and one that has ended is forgotten in both, so no panel shows it again (F-BWR-007).
+        conversation's, and one that has ended is forgotten in both, so no panel shows it again.
         Builds are filed under the conversation that launched them, so every panel finds them by that id."""
         own = self._store.child(session_id)
         others = [self._store.child(conversation)] if is_session_id(conversation) and conversation != session_id else []

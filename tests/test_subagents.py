@@ -105,13 +105,13 @@ class TrackTest(unittest.TestCase):
                 track(own_shell("b1", tool_input), self.agents)
                 self.assertEqual(self.agents.read("b1")["description"], text)
 
-    def test_the_shell_keeps_its_transcript_only_when_the_payload_names_one(self):
+    def test_the_shell_stores_the_payloads_transcript_path_as_given_whether_or_not_it_is_text(self):
         absent = own_shell("b1", {})
         del absent["transcript_path"]
-        for payload in (absent, own_shell("b1", {}, transcript_path=None), own_shell("b1", {}, transcript_path=7)):
+        for payload, stored in ((absent, None), (own_shell("b1", {}, transcript_path=None), None), (own_shell("b1", {}, transcript_path=7), 7)):
             with self.subTest(transcript=payload.get("transcript_path")):
                 track(payload, self.agents)
-                self.assertNotIn("transcript", self.agents.read("b1"))
+                self.assertEqual(self.agents.read("b1")["transcript"], stored)
 
     def test_a_shell_stays_while_claude_lists_it_at_turn_end_with_claudes_description_and_goes_when_it_does_not(self):
         track(own_shell("b1", {"description": "Run the tests"}), self.agents)
@@ -209,7 +209,7 @@ class ForgetFinishedTest(unittest.TestCase):
         self.assertEqual(sorted(self.agents.records()), ["a1", "b2"])
 
     def test_a_shell_whose_transcript_cannot_be_read_is_kept(self):
-        for fields in ({}, {"transcript": str(self.dir / "gone.jsonl")}, {"transcript": ""}, {"transcript": 5}):
+        for fields in ({}, {"transcript": str(self.dir / "gone.jsonl")}, {"transcript": ""}, {"transcript": 5}, {"transcript": None}):
             with self.subTest(fields=fields):
                 self.record("b1", **fields)
                 forget_finished(self.agents)
@@ -247,6 +247,12 @@ class RunningAgentsTest(unittest.TestCase):
             {"id": "early", "type": "Explore", "description": "", "started": 100.0, "parked": False},
             {"id": "late", "type": "Plan", "description": "Draft plan", "started": 200.0, "parked": False},
             {"id": "parked", "type": "Explore", "description": "", "started": 300.0, "parked": True}])
+
+    def test_a_description_that_spans_lines_comes_back_on_one_line(self):
+        for stored in ("Run the\ntests", "  Run \t the\r\n\n tests  "):
+            with self.subTest(stored=stored):
+                self.agents.write("a1", {"type": "shell", "started": 1.0, "description": stored})
+                self.assertEqual(running_agents(self.agents)[0]["description"], "Run the tests")
 
     def test_malformed_fields_fall_back_to_safe_values(self):
         self.agents.write("odd", {"type": 3, "started": "soon", "description": None})

@@ -8,7 +8,6 @@ launcher's conversation id (running_builds), so every panel finds them whatever 
 """
 from __future__ import annotations
 
-import contextlib
 import time
 from pathlib import PurePath
 from typing import Callable, List, Mapping, Set
@@ -26,10 +25,10 @@ _START, _END, _COMPACT = "SessionStart", "SessionEnd", "compact"  # Claude Code'
 def name_launcher(payload: dict, env: Mapping[str, str]) -> None:
     """Exports the session's id to what it launches, through the env file Claude Code gives its SessionStart hook.
     The id goes in only if it is a strict session id, since Claude sources the file as shell. The line starts on a
-    new line, so a neighbour's missing final newline cannot join the two. A failure is swallowed, as a hook's must be."""
+    new line, so a neighbour's missing final newline cannot join the two."""
     path, session_id = env.get(_ENV_FILE_VAR), payload.get("session_id")
     if path and payload.get("hook_event_name") == _START and is_session_id(session_id):
-        with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as env_file:
+        with open(path, "a", encoding="utf-8") as env_file:
             env_file.write(f"\nexport {LAUNCHER_ENV}={session_id}\n")
 
 
@@ -40,8 +39,7 @@ def track_build(payload: dict, env: Mapping[str, str], store: StatusStore) -> No
     # shortcut: `claude -p` fires SessionEnd when it exits (seen on 2.1.353), but a build that crashes leaves its file
     # behind, which readers hide by registry liveness; prune builds/ if it ever grows.
     if is_session_id(launcher) and is_session_id(build):
-        with contextlib.suppress(OSError):
-            _file_or_remove(payload, store.child(_FOLDER).child(launcher), build)
+        _file_or_remove(payload, store.child(_FOLDER).child(launcher), build)
 
 
 def running_builds(store: StatusStore, launcher: str, live_ids: Callable[[], Set[str]]) -> List[dict]:

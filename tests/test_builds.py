@@ -37,9 +37,6 @@ class NameLauncherTest(unittest.TestCase):
                 self.assertEqual(self.env_file.read_text(), "export KEPT=1\n")
         self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), ["env.sh"])
 
-    def test_an_env_file_it_cannot_write_is_not_an_error(self):
-        name_launcher(event("SessionStart", OWN_ID), {"CLAUDE_ENV_FILE": str(Path(self.tmp.name) / "missing" / "env.sh")})
-
 
 class TrackBuildTest(unittest.TestCase):
     def setUp(self):
@@ -86,11 +83,6 @@ class TrackBuildTest(unittest.TestCase):
             with self.subTest(name):
                 track_build(payload, env, self.store)
                 self.assertEqual(list(Path(self.tmp.name).rglob("*")), [])
-
-    def test_a_store_it_cannot_write_is_not_an_error(self):
-        blocker = Path(self.tmp.name) / "a-file"
-        blocker.write_text("")
-        track_build(event("SessionStart"), self.env, StatusStore(blocker / "status"))
 
 
 if __name__ == "__main__":
