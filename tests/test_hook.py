@@ -166,6 +166,14 @@ class HookScriptIntegrationTest(unittest.TestCase):
         result = self.run_hook('{"hook_event_name": "Stop"}', dict(self.env, **{DIR_ENV: str(blocker / "status")}))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
+    def test_a_session_start_whose_env_file_cannot_be_written_still_records_the_session(self):
+        missing = Path(self.tmp.name) / "missing"
+        env = dict(self.env, CLAUDE_ENV_FILE=str(missing / "env.sh"))
+        result = self.run_hook(json.dumps({"hook_event_name": "SessionStart", "cwd": "/p", "session_id": CLAUDE_ID}), env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual(self.status(), "idle")
+        self.assertFalse(missing.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
