@@ -37,7 +37,7 @@ def track_build(payload: dict, env: Mapping[str, str], store: StatusStore) -> No
     """Files an unattended run under the session that launched it while the run lives; store is the status root.
     It does nothing unless the run and its launcher both have a session id, and never touches the launcher's records."""
     launcher, build = env.get(LAUNCHER_ENV), payload.get("session_id")
-    # shortcut: a build that ends without its SessionEnd (a crash, or no such event for `claude -p`) leaves its file
+    # shortcut: `claude -p` fires SessionEnd when it exits (seen on 2.1.353), but a build that crashes leaves its file
     # behind, which readers hide by registry liveness; prune builds/ if it ever grows.
     if is_session_id(launcher) and is_session_id(build):
         with contextlib.suppress(OSError):
