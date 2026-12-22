@@ -1,20 +1,20 @@
 """Resolves which project a working directory belongs to."""
 from __future__ import annotations
 
-import subprocess
+import os
 import time
+from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
 GitRoot = Callable[[str], Optional[str]]
 
 
 def git_toplevel(cwd: str) -> Optional[str]:
-    command = ["git", "-C", cwd, "rev-parse", "--show-toplevel"]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.SubprocessError):
+    # shortcut: trusts any .git entry (git also refuses a broken or foreign-owned one, a cwd inside .git, and answers with the on-disk letter case); ask git on a hit if it matters
+    if not os.path.isdir(cwd):
         return None
-    return result.stdout.strip() if result.returncode == 0 else None
+    start = Path(os.path.realpath(cwd))  # git reports the physical path
+    return next((str(top) for top in (start, *start.parents) if os.path.exists(top / ".git")), None)
 
 
 class ProjectResolver:
