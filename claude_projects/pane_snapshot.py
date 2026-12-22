@@ -49,7 +49,7 @@ def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool
     registry, transcripts, pins = ClaudeRegistry(paths.registry, alive), DirectTranscripts(paths.projects, reader), PinStore(paths.pins)
     resolver = ProjectResolver()
     pinned = PinnedConversations(pins, _PinnedOnly(pins, transcripts), resolver)
-    details = DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry, transcripts), SeenStore(paths.seen))
+    details = DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry), SeenStore(paths.seen))
     builder = ViewBuilder(details, resolver, pinned, home=paths.home)
     return dict(builder.build(RegistrySessionSource(registry, transcripts).snapshots()), usage=UsageReader(paths.usage)())
 

@@ -66,13 +66,13 @@ def ended_tasks(path, tail: int = _TAIL_BYTES) -> Set[str]:
     Claude writes one when a task finishes, fails or is stopped, also while the session idles with no turn running.
     These are internal lines, so whatever does not read as a notice is skipped and an unreadable file names nothing."""
     try:
-        lines = _tail_lines(path, tail)
+        lines = tail_lines(path, tail)
     except (OSError, ValueError, TypeError):
         return set()
     return {task for task in map(_ended_task, lines) if task}
 
 
-def _tail_lines(path, tail: int) -> List[bytes]:
+def tail_lines(path, tail: int = _TAIL_BYTES) -> List[bytes]:
     with open(path, "rb") as handle:
         start = max(0, os.fstat(handle.fileno()).st_size - tail)
         handle.seek(start)

@@ -6,8 +6,8 @@ one of them still runs. Claude sends "started" again when the agent wakes up.
 
 A background command the session itself starts is a "shell" record, named by its task id and keeping the transcript
 that will say when it ends. Claude lists it at each turn end while it runs, like an agent; between turns the
-transcript's end notice for its task is what ends it (forget_finished). A /clear gives the session a new id, so
-its shell records are carried to that id's folder (clears.py).
+transcript's end notice for its task is what ends it (forget_finished). A /clear gives the session a new id, as a
+move to the background does, so its shell records are carried to that id's folder (clears.py).
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import contextlib
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .moves import beside
 from .status_store import StatusStore
 from .transcripts import ended_tasks
 
@@ -90,16 +91,23 @@ def _first_line(command) -> str:
     return lines[0] if lines else ""
 
 
-def forget_finished(*folders: StatusStore) -> None:
+def forget_finished(*folders: StatusStore, shown: str = "") -> None:
     """Deletes the shell records whose task Claude's transcript says has ended: nothing else tells a panel that a
     shell ended while the session idles, because no turn ends, whatever other shell still runs.
     It deletes, not hides, so a row cannot come back once its notice has left the part of the transcript read.
-    Each distinct transcript is read once, and none when the folders hold no shell."""
-    shells = [(folder, task_id, path) for folder in folders for task_id, path in _shells(folder)]
+    Each distinct transcript is read once, and none when the folders hold no shell.
+    shown: the conversation a parked process shows. A shell it started before the move ends in that one's transcript."""
+    shells = [(folder, task_id, path) for folder in folders for task_id, named in _shells(folder)
+              for path in _judged_by(named, shown)]
     ended = {path: ended_tasks(path) for path in {path for _, _, path in shells}}
     for folder, task_id, path in shells:
         if task_id in ended[path]:
             folder.delete(task_id)
+
+
+def _judged_by(transcript: str, shown: str) -> List[str]:
+    """The transcripts that can say a shell ended: the one it was started in, and the one that went on from it."""
+    return [transcript, beside(transcript, shown)] if shown else [transcript]
 
 
 def own_shells(folder: StatusStore) -> Dict[str, dict]:

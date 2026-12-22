@@ -12,9 +12,12 @@ from tests.support import FakeTranscripts
 A = "11111111-1111-4111-8111-111111111111"
 B = "22222222-2222-4222-8222-222222222222"
 C = "33333333-3333-4333-8333-333333333333"
+JOB = "22222222"
 
 
-class FakeRegistry:
+class FakeRegistry(ClaudeRegistry):
+    """The real registry over entries held here."""
+
     def __init__(self, *entries):
         self.entries = list(entries)
 
@@ -24,6 +27,11 @@ class FakeRegistry:
 
 def entry(session_id, started, **fields):
     return dict({"sessionId": session_id, "cwd": "/p/webapp", "startedAt": started, "kind": "interactive"}, **fields)
+
+
+def background(session_id, started, **fields):
+    """What the background service runs as job JOB."""
+    return entry(session_id, started, **dict({"kind": "bg", "jobId": JOB}, **fields))
 
 
 class RegistrySessionSourceTest(unittest.TestCase):
@@ -46,55 +54,57 @@ class RegistrySessionSourceTest(unittest.TestCase):
 
 
 class MovedToTheBackgroundTest(unittest.TestCase):
-    def listed(self, moves, *entries):
-        source = RegistrySessionSource(FakeRegistry(*enumerate(entries, start=1)), FakeTranscripts(moves))
+    def listed(self, *entries):
+        source = RegistrySessionSource(FakeRegistry(*enumerate(entries, start=1)), FakeTranscripts())
         return [snapshot.session_id for snapshot in source.snapshots()]
 
-    def test_one_row_for_the_conversation_that_went_on_and_none_for_the_copy_left_in_its_tab(self):
-        self.assertEqual(self.listed({A: B}, entry(A, 1), entry(B, 2, kind="bg")), [B])
+    def test_one_row_for_the_background_conversation_and_none_for_the_process_parked_on_it(self):
+        self.assertEqual(self.listed(entry(A, 1, parkedJobId=JOB), background(B, 2)), [B])
 
-    def test_one_started_in_the_background_is_listed_and_the_services_warm_spare_is_not(self):
-        self.assertEqual(self.listed({}, entry(A, 1, kind="bg"), entry(B, 2, kind="bg", spare=True)), [A])
+    def test_a_process_that_is_not_parked_keeps_its_row_as_an_old_conversation_resumed_by_hand_does(self):
+        self.assertEqual(self.listed(entry(A, 1), background(B, 2)), [A, B])
 
-    def test_follows_more_than_one_move_and_hides_nothing_when_the_links_go_round_in_a_loop(self):
-        self.assertEqual(self.listed({A: B, B: C}, entry(A, 1), entry(C, 2, kind="bg")), [C])
-        self.assertEqual(self.listed({A: B, B: A}, entry(A, 1), entry(B, 2, kind="bg")), [A, B])
+    def test_the_parked_process_reads_as_itself_once_its_background_conversation_is_gone(self):
+        self.assertEqual(self.listed(entry(A, 1, parkedJobId=JOB)), [A])
 
-    def test_the_old_row_is_back_once_nothing_it_went_on_as_is_running(self):
-        self.assertEqual(self.listed({A: B}, entry(A, 1)), [A])
+    def test_one_started_in_the_background_is_listed_and_the_warm_spare_is_neither_listed_nor_parked_on(self):
+        spare = background(B, 2, spare=True)
+        self.assertEqual(self.listed(entry(A, 1, parkedJobId=JOB), spare, entry(C, 3, kind="bg")), [A, C])
+
+    def test_no_row_is_hidden_by_a_parked_id_that_is_not_text_or_on_a_background_process(self):
+        self.assertEqual(self.listed(entry(A, 1, parkedJobId=[JOB]), background(B, 2, parkedJobId=JOB)), [A, B])
 
 
 class FollowingRegistryTest(unittest.TestCase):
-    """A was moved on as B, and B as C: process 1 is still in A's tab, 2 runs B and 3 runs C."""
+    """Process 1 is parked in A's tab on the background conversation B, which process 2 runs."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        entries = {1: entry(A, 1), 2: entry(B, 2, kind="bg", jobId="22222222"), 3: entry(C, 3, kind="bg", jobId="33333333")}
-        for pid, fields in entries.items():
-            (Path(self.tmp.name) / f"{pid}.json").write_text(json.dumps(fields))
-        self.alive = set(entries)
-        registry = ClaudeRegistry(Path(self.tmp.name), alive=lambda pid: pid in self.alive)
-        self.registry = FollowingRegistry(registry, FakeTranscripts({A: B, B: C}))
+        self.register(1, entry(A, 1, parkedJobId=JOB))
+        self.register(2, background(B, 2))
+        self.alive = {1, 2}
+        self.registry = FollowingRegistry(ClaudeRegistry(Path(self.tmp.name), alive=lambda pid: pid in self.alive))
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def shown(self, pid=1):
-        return self.registry.entry_for_pid(pid)["sessionId"]
+    def register(self, pid, fields):
+        (Path(self.tmp.name) / f"{pid}.json").write_text(json.dumps(fields))
 
-    def test_a_tab_left_behind_reads_as_the_latest_open_conversation_it_went_on_as(self):
-        self.assertEqual(self.shown(), C)
-        self.assertEqual(self.registry.entry_for_job("22222222")["sessionId"], C)  # so does a tab attached to B
-        self.alive.discard(3)
+    def shown(self):
+        return self.registry.entry_for_pid(1)["sessionId"]
+
+    def test_a_parked_tab_reads_as_the_background_conversation_through_a_clear_until_it_is_gone(self):
         self.assertEqual(self.shown(), B)
+        self.register(2, background(C, 2))  # /clear: a new session id under the same job
+        self.assertEqual((self.shown(), self.registry.entry_for_job(JOB)["sessionId"]), (C, C))
         self.alive.discard(2)
         self.assertEqual(self.shown(), A)
 
-    def test_knows_which_open_conversations_were_moved_on_to_one(self):
-        self.assertEqual(sorted(self.registry.left_behind(C)), [A, B])
-        self.assertEqual(self.registry.left_behind(A), [])
+    def test_knows_which_open_conversations_are_parked_on_one(self):
+        self.assertEqual((self.registry.left_behind(B), self.registry.left_behind(A)), ([A], []))
         self.alive.discard(1)
-        self.assertEqual(self.registry.left_behind(C), [B])
+        self.assertEqual(self.registry.left_behind(B), [])
 
 
 if __name__ == "__main__":

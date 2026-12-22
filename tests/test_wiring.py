@@ -8,7 +8,7 @@ from unittest import mock
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.seen_store import SeenStore
-from claude_projects.history_index import HistoryIndex, TranscriptCache
+from claude_projects.history_index import HistoryIndex
 from claude_projects.history_view import HistoryView
 from claude_projects.hook import handle
 from claude_projects.iterm_bridge import focus_session
@@ -74,7 +74,7 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         terminal = ItermTerminal(app)
         self.pins = PinStore(base / "pins.json")
         pinned = PinnedConversations(self.pins, HistoryIndex(self.projects), ProjectResolver(git_root=lambda cwd: None))
-        shown = FollowingRegistry(registry, TranscriptCache(HistoryIndex(self.projects)))  # as app.py wires it
+        shown = FollowingRegistry(registry)  # as app.py wires it
         builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), ProjectResolver(git_root=lambda cwd: None),
                               pinned, home="/Users/me")
         renamer = SessionRenamer(terminal, shown, Timing(confirm_timeout=1.0, poll_interval=0.01))
@@ -208,17 +208,15 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, self.byte.sent), (409, []))
         self.assertIn("isn't running Claude", json.loads(body)["error"])
 
-    def move_to_the_background(self, old, new):
-        """The background service runs `new`, which `old` was moved on to."""
-        cwd, moved = str(self.workdir), {"type": "continued-in", "sessionId": old, "continuedInSessionId": new}
-        write_transcript(self.projects, old, [cli_user("fix sleep log", cwd=cwd), moved])
-        write_transcript(self.projects, new, [cli_user("fix sleep log", cwd=cwd)])
-        entry = {"sessionId": new, "cwd": cwd, "kind": "bg", "jobId": new[:8], "status": "busy"}
+    def move_to_the_background(self, new):
+        """The background service runs `new`, and the process in pawpy's tab is parked on it."""
+        entry = {"sessionId": new, "cwd": str(self.workdir), "kind": "bg", "jobId": new[:8], "status": "busy"}
         (self.tmp_sessions() / "9500.json").write_text(json.dumps(entry))
+        self.pawpy.write_entry(parkedJobId=new[:8])
 
     async def test_the_tab_a_conversation_was_moved_from_is_the_new_one_to_the_panel_and_to_a_click(self):
         self.pawpy.write_entry(sessionId=CLI_ID)  # the copy left behind, idle
-        self.move_to_the_background(CLI_ID, BUILD_ID)
+        self.move_to_the_background(BUILD_ID)
         row = (await self.sessions())["S-PAWPY"]
         self.assertEqual((row["conversation"], row["status"]), (BUILD_ID, "working"))
         status, _, _ = await http_request(self.base + "rename?id=S-PAWPY&name=x", "POST")

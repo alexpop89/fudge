@@ -6,7 +6,7 @@ from pathlib import Path
 from claude_projects.history_index import DirectTranscripts
 from claude_projects.pins import FollowingPins, PinnedConversations, PinStore, cli_pin
 from claude_projects.transcripts import Conversation
-from tests.support import cli_user, write_transcript
+from tests.support import FakeTranscripts, cli_user, write_transcript
 
 A = "11111111-1111-4111-8111-111111111111"
 B = "22222222-2222-4222-8222-222222222222"
@@ -60,6 +60,12 @@ class CliPinTest(unittest.TestCase):
         self.store.set(C, True)
         self.assertEqual(cli_pin(B, "off", FollowingPins(self.store, DirectTranscripts(projects))), 0)
         self.assertEqual(self.store.ids(), {C})
+
+    def test_a_pin_follows_more_than_one_move_and_no_further_when_the_links_go_round_in_a_loop(self):
+        self.store.set(A, True)
+        for moves, covered in (({A: B, B: C}, {A, B, C}), ({A: B, B: A}, {A})):
+            with self.subTest(moves=moves):
+                self.assertEqual(FollowingPins(self.store, FakeTranscripts(moves)).ids(), covered)
 
     def test_refuses_a_bad_id_or_switch_without_writing(self):
         self.assertEqual([cli_pin("../x", "on", self.store), cli_pin(A, "yes", self.store)], [1, 1])

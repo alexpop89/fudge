@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.support import cli_user, folder_name, write_transcript
+from tests.support import cli_user, end_notice, folder_name, write_transcript
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, BUILD, EARLIER = (f"{digit * 8}-{digit * 4}-4{digit * 3}-8{digit * 3}-{digit * 12}" for digit in "1234")
@@ -53,14 +53,17 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         process = subprocess.Popen(["/bin/sleep", "60"])
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
-        entry = dict(entry, sessionId=session_id, cwd=str(self.home / "app"))
-        (self.home / ".claude" / "sessions" / f"{process.pid}.json").write_text(json.dumps(entry))
+        self.register(str(process.pid), session_id, **entry)
         return str(process.pid)
+
+    def register(self, pid, session_id, **entry):
+        entry = dict(entry, sessionId=session_id, cwd=str(self.home / "app"))
+        (self.home / ".claude" / "sessions" / f"{pid}.json").write_text(json.dumps(entry))
 
     def transcript(self, session_id, *records):
         cwd = str(self.home / "app")
-        write_transcript(self.home / ".claude" / "projects", session_id, [cli_user("fix it", cwd=cwd), *records],
-                         project=folder_name(cwd))
+        return str(write_transcript(self.home / ".claude" / "projects", session_id,
+                                    [cli_user("fix it", cwd=cwd), *records], project=folder_name(cwd)))
 
     def hook(self, session_id, pid, fields=None, **env):
         payload = {"hook_event_name": "SessionStart", "cwd": str(self.home / "app"), "session_id": session_id}
@@ -78,20 +81,27 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         snapshot = snapshot or json.loads(self.fudge("--json").stdout)
         return [row for project in snapshot["projects"] for row in project["sessions"]]
 
-    def work_before_the_move(self, pid):
+    def work_before_the_move(self, pid, transcript):
         """A background shell and a build the conversation starts while it is still in its tab."""
-        shell = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {"backgroundTaskId": "b1"}}
+        shell = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": {"backgroundTaskId": "b1"},
+                 "transcript_path": transcript}
         self.hook(OLD, pid, shell, CLAUDE_CODE_SESSION_ATTENDED="1", ITERM_SESSION_ID="w0t0p0:GUID")
         self.hook(EARLIER, self.process(EARLIER, kind="interactive", entrypoint="sdk-cli"), FUDGE_LAUNCHED_BY=OLD)
 
     def move_a_pinned_conversation(self):
-        self.transcript(OLD)
+        """As the left arrow does it: the old process stays in its tab, parked on the new one."""
         self.old = self.process(OLD, kind="interactive", status="idle")
-        self.work_before_the_move(self.old)
+        self.work_before_the_move(self.old, self.transcript(OLD))
         self.assertEqual(self.fudge("--pin", OLD, "on").returncode, 0)
-        self.transcript(OLD, {"type": "continued-in", "sessionId": OLD, "continuedInSessionId": NEW})
+        self.old_transcript = self.transcript(OLD, {"type": "continued-in", "sessionId": OLD, "continuedInSessionId": NEW})
         self.transcript(NEW)
-        return self.process(NEW, kind="bg", entrypoint="cli", jobId=JOB, status="busy")
+        new = self.process(NEW, kind="bg", entrypoint="cli", jobId=JOB, status="busy")
+        self.register(self.old, OLD, kind="interactive", status="idle", parkedJobId=JOB)
+        return new
+
+    def agents(self):
+        [row] = self.rows()
+        return row["conversation"], [agent["id"] for agent in row["agents"]]
 
     def test_one_row_with_its_work_and_pin_that_attaches_and_never_resumes(self):
         env_file = self.home / "env.sh"
@@ -116,6 +126,17 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         self.assertEqual([agent["id"] for agent in row["agents"]], ["b1", EARLIER])
         self.assertIn("busy", result["refused"])  # it is, whatever the copy left in the tab says
         self.assertEqual(result["typed"], [])
+
+    def test_its_work_stays_on_the_row_after_the_old_process_ends_until_the_new_transcript_says_it_ended(self):
+        """While parked, and then once that process has ended, as `/background` or closing the tab ends it."""
+        self.move_a_pinned_conversation()
+        self.assertEqual(self.agents(), (NEW, ["b1", EARLIER]))
+        ending = {"hook_event_name": "SessionEnd", "reason": "prompt_input_exit", "transcript_path": self.old_transcript}
+        self.hook(OLD, self.old, ending, CLAUDE_CODE_SESSION_ATTENDED="1", ITERM_SESSION_ID="w0t0p0:GUID")
+        (self.home / ".claude" / "sessions" / f"{self.old}.json").unlink()
+        self.assertEqual(self.agents(), (NEW, ["b1", EARLIER]))
+        self.transcript(NEW, end_notice("b1"))
+        self.assertEqual(self.agents(), (NEW, [EARLIER]))
 
 
 if __name__ == "__main__":

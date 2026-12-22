@@ -49,9 +49,9 @@ _TTY = re.compile(r"/dev/ttys[0-9]+")
 def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Tuple[Services, FollowingRegistry]:
     """The panel's services, and Claude's registry as the tabs show it, which naming them reads too."""
     registry, terminal, resolver = ClaudeRegistry(), ItermTerminal(app), ProjectResolver()
-    index, pins = HistoryIndex(), PinStore()  # one transcript index for Older conversations, pins and moves
+    index, pins = HistoryIndex(), PinStore()  # one transcript index for Older conversations and pins
     transcripts = TranscriptCache(index)
-    shown = FollowingRegistry(registry, transcripts)  # a tab whose conversation was moved on shows the new one
+    shown = FollowingRegistry(registry)  # a parked tab reads as the background conversation it shows
     details = DetailsLookup(StatusStore(default_dir(os.environ)), shown, seen)
     builder = ViewBuilder(details, resolver, PinnedConversations(pins, index, resolver))
     history = _history_services(index, _open_conversations(app, registry), _tab_opener(app, connection))

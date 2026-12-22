@@ -28,7 +28,7 @@ class LocalCoreTest(unittest.TestCase):
         write_transcript(paths.projects, LIVE, [cli_user("fix login", cwd=str(self.workdir)), {"type": "ai-title", "aiTitle": "Fix login"}])
         write_transcript(paths.projects, CLOSED, [cli_user("old bug", cwd=str(self.workdir))])
         self.paths = paths
-        self.core = LocalCore(paths, alive=lambda pid: pid == 4242)
+        self.core = LocalCore(paths, alive=lambda pid: pid in (4242, 4243))  # 4243: only the tests that register it
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -99,8 +99,9 @@ class LocalCoreTest(unittest.TestCase):
     def test_a_moved_conversation_shown_in_an_iterm_tab_is_left_to_the_iterm_panel_too(self):
         new = "44444444-4444-4444-8444-444444444444"
         handle({"hook_event_name": "Stop", "session_id": LIVE}, {"ITERM_SESSION_ID": "w0t0p0:GUID-1"}, StatusStore(self.paths.status))
-        moved = {"type": "continued-in", "sessionId": LIVE, "continuedInSessionId": new}
-        write_transcript(self.paths.projects, LIVE, [cli_user("fix login", cwd=str(self.workdir)), moved])
+        entry = json.loads((self.paths.registry / "4242.json").read_text())
+        (self.paths.registry / "4242.json").write_text(json.dumps(dict(entry, parkedJobId="44444444")))
+        (self.paths.registry / "4243.json").write_text(json.dumps({"sessionId": new, "kind": "bg", "jobId": "44444444"}))
         self.assertFalse(self.core.should_notify(new, iterm_panel_running=True))
         self.assertTrue(self.core.should_notify(new, iterm_panel_running=False))
 

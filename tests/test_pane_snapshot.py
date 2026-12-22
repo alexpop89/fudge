@@ -79,7 +79,8 @@ class MovedConversationTest(unittest.TestCase):
         moved = {"type": "continued-in", "sessionId": PINNED, "continuedInSessionId": OTHER}
         write_transcript(self.paths.projects, PINNED, [cli_user("p", cwd=self.tmp.name), moved])
         (self.paths.registry / "4243.json").write_text(json.dumps({"sessionId": PINNED, "cwd": self.tmp.name,
-                                                                   "kind": "interactive", "status": "idle"}))
+                                                                   "kind": "interactive", "status": "idle",
+                                                                   "parkedJobId": "33333333"}))
         (self.paths.registry / "4244.json").write_text(json.dumps({"sessionId": OTHER, "cwd": self.tmp.name, "jobId": "33333333",
                                                                    "kind": "bg", "entrypoint": "cli", "status": "busy"}))
 

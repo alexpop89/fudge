@@ -48,7 +48,7 @@ class LocalCore:
         self._wire(ProjectResolver(), paths.home)
 
     def _wire(self, resolver: ProjectResolver, home: str) -> None:
-        self._shown = FollowingRegistry(self._registry, self._transcripts)
+        self._shown = FollowingRegistry(self._registry)
         details = DetailsLookup(self._store, self._shown, self._seen)
         pinned = PinnedConversations(self._pins, self._index, resolver)
         self._following = FollowingPins(self._pins, self._transcripts)

@@ -5,8 +5,8 @@ file Claude Code hands that hook, which Claude sources before each Bash command,
 Bash inherits LAUNCHER_ENV. The run's own hooks read it and file the run under status/builds/<launcher id>/, apart from
 the launcher's own records, which its turn ends prune and its SessionStart clears. A reader lists them under the
 launcher's conversation id (running_builds), so every panel finds them whatever key it uses for the session.
-/clear gives a conversation a new id while its runs stay filed under the old one, so the new id lists the ids before it
-(remember_clear) and a reader looks under those too.
+/clear, or a move to the background, gives a conversation a new id while its runs stay filed under the old one, so the
+new id lists the ids before it (remember_clear) and a reader looks under those too.
 """
 from __future__ import annotations
 
@@ -47,8 +47,8 @@ def track_build(payload: dict, env: Mapping[str, str], store: StatusStore) -> No
 
 
 def remember_clear(store: StatusStore, conversation: str, earlier: str) -> None:
-    """Lists under a conversation's new id the ones /clear moved it on from. The one just cleared always stays, since a
-    run it launched may file itself a moment later; an older one stays only while a build is filed under it."""
+    """Lists under a conversation's new id the ones /clear or a move took it on from. The one just left always stays,
+    since a run it launched may file itself a moment later; an older one stays only while a build is filed under it."""
     builds = store.child(_FOLDER)
     older = [known for known in _earlier(builds, earlier) if builds.child(known).records()]
     builds.write(conversation, {_EARLIER: [earlier, *older]})

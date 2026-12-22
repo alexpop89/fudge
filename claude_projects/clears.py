@@ -1,8 +1,10 @@
-"""Keeps a conversation's background shells and builds listed after /clear, which gives it a new id in the same process.
+"""Keeps a conversation's background shells and builds listed when it takes a new id: at /clear, which keeps its
+process, and at a move to Claude Code's background service, which starts another.
 
 SessionEnd(clear) hands the old id's shells over in cleared/<claude pid>.json and the SessionStart that follows takes
-them: the process id is what the pair shares in any terminal. Its builds stay where they are filed (builds.py); the
-new id only takes note of the old one.
+them: the process id is what the pair shares in any terminal. A moved conversation has started under its new id before
+its own process ends, so at that SessionEnd they go straight to it (follow_move). Either way its builds stay where they
+are filed (builds.py); the new id only takes note of the old one.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import contextlib
 from typing import Dict, Mapping, Optional
 
 from .builds import remember_clear
+from .moves import beside, moved_at_end
 from .status_store import StatusStore
 from .subagents import forget_finished, own_shells
 from .transcripts import is_session_id
@@ -28,6 +31,26 @@ def hand_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> None
     folder = store.child(old)
     forget_finished(folder)  # that transcript is never written again, so a notice in it is seen now or never
     store.child(_FOLDER).write(pid, {"session_id": old, "shells": own_shells(folder)})
+
+
+def follow_move(payload: dict, store: StatusStore) -> None:
+    """At the SessionEnd of a conversation moved to the background, files its shells and builds under the id it went
+    on as. That one has started already, so they go straight into its folder."""
+    transcript = payload.get("transcript_path")
+    if payload.get("hook_event_name") != _END or not isinstance(transcript, str):
+        return
+    new = moved_at_end(transcript)
+    if _follows(new, payload.get("session_id")):
+        _hand_on(payload, new, store)
+
+
+def _hand_on(payload: dict, new: str, store: StatusStore) -> None:
+    old, heir = payload["session_id"], store.child(new)
+    folder = store.child(old)
+    forget_finished(folder)  # a notice from before the move is in the old transcript alone
+    shells = {task_id: record for task_id, record in own_shells(folder).items() if heir.read(task_id) is None}
+    carry(_retargeted(shells, beside(payload["transcript_path"], new)), heir)
+    remember_clear(store, new, old)
 
 
 def take_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> Dict[str, dict]:
@@ -83,7 +106,7 @@ def _are_records(shells) -> bool:
 
 
 def _retargeted(shells: Dict[str, dict], transcript) -> Dict[str, dict]:
-    """After /clear, Claude writes task end notices into the current transcript."""
+    """After /clear or a move, Claude writes task end notices into the new id's transcript."""
     if not isinstance(transcript, str):
         return shells
     return {task_id: dict(record, transcript=transcript) for task_id, record in shells.items()}

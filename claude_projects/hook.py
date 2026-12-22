@@ -8,7 +8,7 @@ from typing import List, Mapping, Optional
 
 from .builds import name_launcher, track_build
 from .claude_registry import ClaudeRegistry, is_background
-from .clears import carry, claude_pid, hand_over, take_over
+from .clears import carry, claude_pid, follow_move, hand_over, take_over
 from .events import END, status_for
 from .status_store import StatusStore, default_dir
 from .subagents import track
@@ -38,6 +38,7 @@ def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
         track_build(payload, env, store)  # being listed under the session that launched it is all a headless run may do
         return
     hand_over(payload, env, store)  # first: a /clear's SessionEnd forgets the old id's shells below
+    follow_move(payload, store)  # and so does the SessionEnd of a conversation moved to the background
     _record_session(payload, env, store)
     name_launcher(payload, env)  # last: a failure here loses no status
 

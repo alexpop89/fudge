@@ -8,21 +8,20 @@ from __future__ import annotations
 from typing import List
 
 from .claude_registry import is_conversation
-from .moves import went_on_as
 from .view_model import SessionSnapshot
 
 
 class RegistrySessionSource:
-    """registry: live_entries() -> [(pid, entry)]. transcripts: get(session_id) -> (Conversation, mtime) or None."""
+    """registry: live_entries() -> [(pid, entry)], parked_on(entry).
+    transcripts: get(session_id) -> (Conversation, mtime) or None."""
 
     def __init__(self, registry, transcripts):
         self._registry, self._transcripts = registry, transcripts
 
     def snapshots(self) -> List[SessionSnapshot]:
-        live = [(pid, entry) for pid, entry in self._registry.live_entries() if is_conversation(entry)]
-        ids = {entry["sessionId"] for _, entry in live}
-        return [self._snapshot(pid, entry) for pid, entry in sorted(live, key=_started)
-                if not went_on_as(entry["sessionId"], ids, self._transcripts)]  # else it's the copy left behind
+        live = [(pid, entry) for pid, entry in self._registry.live_entries()
+                if is_conversation(entry) and not self._registry.parked_on(entry)]  # parked: its row is what it shows
+        return [self._snapshot(pid, entry) for pid, entry in sorted(live, key=_started)]
 
     def _snapshot(self, pid: int, entry: dict) -> SessionSnapshot:
         found = self._transcripts.get(entry["sessionId"])

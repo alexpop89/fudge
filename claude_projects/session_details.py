@@ -50,7 +50,7 @@ class DetailsLookup:
         ids = self._filed_under(conversation)
         own = self._store.child(session_id)
         others = [self._store.child(one) for one in ids if one != session_id]
-        forget_finished(own, *others)
+        forget_finished(own, *others, shown=conversation if len(ids) > 1 else "")
         elsewhere = background or len(ids) > 1  # only then is any of it missing from the session's own folder
         shells = [row for folder in ([own, *others] if elsewhere else [own]) for row in running_agents(folder)]
         return _oldest_first([*shells, *self._builds(ids)])
@@ -64,7 +64,10 @@ class DetailsLookup:
         return [row for one in ids for row in running_builds(self._store, one, self._registry.live_session_ids)]
 
     def _finished(self, status: str, since: Optional[float], conversation: str) -> bool:
-        return status == IDLE and bool(conversation) and since is not None and since > self._seen.last_seen(conversation)
+        if not conversation:
+            return False
+        seen = self._seen.last_seen(conversation)  # whatever the status: the first ask notes it as seen then
+        return status == IDLE and since is not None and since > seen
 
 
 def _status(entry: dict, record: dict) -> Tuple[str, Optional[float]]:

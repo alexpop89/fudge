@@ -57,6 +57,13 @@ class ClaudeRegistry:
             return {}
         return next((entry for entry in self._live_entries() if _attachable(entry) and entry["jobId"] == job), {})
 
+    def parked_on(self, entry: dict) -> dict:
+        """The background session a process left in its tab shows (left arrow), {} for one that shows its own. A
+        background session has no tab, so it is never one, and no row can hide itself."""
+        # shortcut: a tab that then opens another background session still reads as this one; revisit when Claude
+        # records which one a tab shows.
+        return {} if is_background(entry) else self.entry_for_job(entry.get("parkedJobId"))
+
     def live_entries(self) -> List[Tuple[int, dict]]:
         """(pid, entry) for every Claude process still running."""
         return [(pid, entry) for pid, entry in ((pid, self.entry_for_pid(pid)) for pid in self._pids() if self._alive(pid))

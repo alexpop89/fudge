@@ -5,10 +5,11 @@ from pathlib import Path
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.moves import FollowingRegistry
+from claude_projects.seen_store import SeenStore
 from claude_projects.session_details import Details, DetailsLookup
 from claude_projects.status_store import StatusStore
 from claude_projects.view_model import SessionSnapshot
-from tests.support import SID, FakeRegistry, FakeStore, FakeTranscripts, end_notice, write_transcript
+from tests.support import SID, FakeRegistry, FakeStore, end_notice, write_transcript
 
 OLD, NEW, BUILD, GONE = (f"{digit * 8}-{digit * 4}-4{digit * 3}-8{digit * 3}-{digit * 12}" for digit in "1234")
 SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", "⌘1", pid=42)
@@ -84,6 +85,15 @@ class DetailsLookupTest(unittest.TestCase):
         self.assertEqual(details(dict(USER_ENTRY, sessionId="c-1", statusUpdatedAt=2_000_000), seen_at=0.0).status, "working")
         self.assertEqual(details(dict(USER_ENTRY, status="idle", statusUpdatedAt=2_000_000), seen_at=0.0).status, "idle")
 
+    def test_a_conversation_first_read_at_work_is_noted_then_so_its_first_finish_shows(self):
+        now, registry = [1000.0], FakeRegistry({42: dict(USER_ENTRY, sessionId=SID)})
+        with tempfile.TemporaryDirectory() as directory:
+            lookup = DetailsLookup(FakeStore(), registry, SeenStore(Path(directory), clock=lambda: now[0]))
+            lookup.details_for(SNAPSHOT)
+            now[0] = 3000.0  # it finished at 2000, with nobody looking
+            registry.entries[42] = dict(USER_ENTRY, sessionId=SID, status="idle", statusUpdatedAt=2_000_000)
+            self.assertEqual(lookup.details_for(SNAPSHOT).status, "done")
+
     def test_knows_which_conversation_the_session_holds(self):
         self.assertEqual(details(dict(USER_ENTRY, sessionId="c-registry"), {"claude_session_id": "c-hook"}).conversation_id, "c-registry")
         self.assertEqual(details(None, {"status": "idle", "claude_session_id": "c-hook"}).conversation_id, "c-hook")
@@ -128,8 +138,8 @@ class FinishedShellsTest(unittest.TestCase):
 
 
 class MovedConversationTest(unittest.TestCase):
-    """OLD was moved to the background as NEW: process 42 stays in its tab, idle, showing NEW, which process 43 runs.
-    A real status folder and registry."""
+    """OLD was moved to the background as NEW: process 42 stays in its tab, idle and parked on NEW's job, which process
+    43 runs. A real status folder and registry."""
 
     TAB = SessionSnapshot("tab", "Chat", "/terminal/cwd", pid=42)
     ROW = SessionSnapshot(NEW, "Chat", "/p/pawpy", pid=43)  # as the registry list reports it
@@ -139,7 +149,7 @@ class MovedConversationTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.store, self.alive = StatusStore(self.dir / "status"), {42, 43, 44}
-        self.register(42, sessionId=OLD, kind="interactive", status="idle")
+        self.register(42, sessionId=OLD, kind="interactive", status="idle", parkedJobId="22222222")
         self.register(43, sessionId=NEW, kind="bg", jobId="22222222", status="busy", statusUpdatedAt=5000)
         self.register(44, sessionId=BUILD, entrypoint="sdk-cli")
 
@@ -149,23 +159,24 @@ class MovedConversationTest(unittest.TestCase):
     def register(self, pid, **entry):
         (self.dir / f"{pid}.json").write_text(json.dumps(entry))
 
-    def details(self, snapshot, moves={OLD: NEW}):
+    def details(self, snapshot):
         registry = ClaudeRegistry(self.dir, alive=lambda pid: pid in self.alive)
-        following = FollowingRegistry(registry, FakeTranscripts(moves))
-        return DetailsLookup(self.store, following, FakeSeen(10**12)).details_for(snapshot)
+        return DetailsLookup(self.store, FollowingRegistry(registry), FakeSeen(10**12)).details_for(snapshot)
 
-    def ids(self, snapshot, moves={OLD: NEW}):
-        return [row["id"] for row in self.details(snapshot, moves).agents]
+    def ids(self, snapshot):
+        return [row["id"] for row in self.details(snapshot).agents]
 
     def file(self, folder, name, started, **record):
         self.store.child(folder).write(name, dict(record, type="shell", started=started))
 
     def work_before_and_after_the_move(self):
         """Filed as the hooks file it: a tab's shells under the tab and the id, a background one's under its id."""
-        ended = str(write_transcript(self.dir, OLD, [end_notice("ended")]))
+        old = str(write_transcript(self.dir, OLD, [end_notice("ended")]))
+        write_transcript(self.dir, NEW, [end_notice("ended-since")])  # after the move, only the new one is told
         for folder in ("tab", OLD):
-            self.file(folder, "before", 1.0)
-            self.file(folder, "ended", 1.5, transcript=ended)
+            self.file(folder, "before", 1.0, transcript=old)
+            self.file(folder, "ended", 1.5, transcript=old)
+            self.file(folder, "ended-since", 1.7, transcript=old)
         self.file(NEW, "after", 3.0)
         for build, started in ((BUILD, 2.0), (GONE, 2.5)):  # only BUILD's process still runs
             self.store.child("builds").child(OLD).write(build, {"type": "build", "started": started})
@@ -184,16 +195,18 @@ class MovedConversationTest(unittest.TestCase):
         self.work_before_and_after_the_move()
         for snapshot in (self.TAB, self.ROW):
             self.assertEqual(self.ids(snapshot), ["before", BUILD, "after"])
-        self.assertNotIn("ended", [*self.store.child("tab").records(), *self.store.child(OLD).records()])
+        left = [*self.store.child("tab").records(), *self.store.child(OLD).records()]
+        self.assertEqual(sorted(left), ["before", "before"])
 
     def test_once_the_tab_it_left_is_closed_only_its_own_work_is_listed_wherever_it_shows(self):
         self.work_before_and_after_the_move()
         self.alive.discard(42)
         self.assertEqual((self.ids(self.ROW), self.ids(self.ATTACHED)), (["after"], ["after"]))
 
-    def test_with_nothing_moved_a_tab_lists_only_what_was_filed_under_it(self):
+    def test_with_nothing_parked_a_tab_lists_only_what_was_filed_under_it(self):
+        self.register(42, sessionId=OLD, kind="interactive", status="idle")
         self.file(OLD, "carried-over-a-clear", 1.0)
-        self.assertEqual(self.ids(self.TAB, moves={}), [])
+        self.assertEqual(self.ids(self.TAB), [])
 
 
 if __name__ == "__main__":
