@@ -53,7 +53,7 @@ class OnePollWindow:
 
 class MainTest(unittest.TestCase):
     def view(self, landed, pressed):
-        """`main` through one poll: what it did to the process (execv, _exit) and what it printed."""
+        """`main` through one poll: its execv, as a mock, and what it printed."""
         updated, printed = threading.Event(), io.StringIO()
         window = OnePollWindow(updated, landed, pressed)
         core = mock.Mock(**{"state.return_value": {"projects": []}, "history.return_value": {"conversations": [], "total": 0}})
@@ -64,14 +64,14 @@ class MainTest(unittest.TestCase):
                 mock.patch.object(locale, "setlocale"), mock.patch.object(logging.root, "handlers", []), \
                 contextlib.redirect_stderr(printed):
             tui_app.main()
-        return process["execv"], process["_exit"], printed.getvalue()
+        return process["execv"], printed.getvalue()
 
     def test_restarts_onto_new_code_only_after_an_update_landed(self):
-        execv, _, printed = self.view(landed=True, pressed=curses.error())
+        execv, printed = self.view(landed=True, pressed=curses.error())
         execv.assert_called_once_with(sys.executable, [sys.executable, *sys.argv])
         self.assertEqual(printed, "")  # a logged failure never lands on the curses screen
         with self.subTest("a quit in the same poll wins"):  # F-BRAC-004
-            execv, _, _ = self.view(landed=True, pressed="q")
+            execv, _ = self.view(landed=True, pressed="q")
             execv.assert_not_called()
 
 
@@ -108,10 +108,10 @@ class TerminalTest(unittest.TestCase):
                 with contextlib.suppress(OSError):  # the terminal closes with the view
                     self.output += os.read(self.screen, 65536)
 
-    def assert_quits(self, quit_):
+    def assert_quits(self, quit_, status=0):
         quit_()
         self.wait_for(lambda: self.view.poll() is not None)
-        self.assertEqual(self.view.returncode, 0)
+        self.assertEqual(self.view.returncode, status)
         self.assertNotIn(b"Traceback", self.output)
 
     def stop_git(self, calls):
@@ -120,14 +120,14 @@ class TerminalTest(unittest.TestCase):
                 os.kill(int(pid), signal.SIGKILL)
 
     def test_quitting_never_waits_for_a_git_call(self):
-        for name, quit_ in (("q", lambda: os.write(self.screen, b"q")),
-                            ("Ctrl-C", lambda: self.view.send_signal(signal.SIGINT))):
+        for name, quit_, status in (("q", lambda: os.write(self.screen, b"q"), 0),
+                                    ("Ctrl-C", lambda: self.view.send_signal(signal.SIGINT), 130)):
             with self.subTest(name):
                 calls = self.folder / name
                 self.addCleanup(self.stop_git, calls)
                 self.start(ROOT / "fudge", f"echo $$ >> '{calls}'\nexec sleep {_HANG}")
                 self.wait_for(lambda: b"search" in self.output and calls.exists())  # drawn, with git hanging
-                self.assert_quits(quit_)
+                self.assert_quits(quit_, status)
 
     def test_an_update_restarts_the_view_in_the_same_process(self):
         head, asked, starts, driver = (self.folder / name for name in ("head", "asked", "starts", "driver.py"))

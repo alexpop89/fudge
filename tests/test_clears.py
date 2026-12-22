@@ -50,9 +50,9 @@ class ClearHandOverTest(unittest.TestCase):
             "another start came first": (ENV, [end(OLD), start(RESUMED, "resume"), start(NEW)]),
             "the ending session has no id": (ENV, [end(None), start(NEW)]),
         }
-        for index, (case, (env, events)) in enumerate(cases.items()):
+        for case, (env, events) in cases.items():
             with self.subTest(case):
-                store = self.fresh_store(str(index))
+                store = self.fresh_store(case)
                 for payload in [SHELL, *events]:
                     handle(payload, env, store)
                 self.assert_nothing_carried()
@@ -67,9 +67,9 @@ class ClearHandOverTest(unittest.TestCase):
             "a task id the store cannot name": ({"session_id": OLD, "shells": {"../b1": RECORD}}, NEW),
             "the new session has no id": ({"session_id": OLD, "shells": SHELLS}, None),
         }
-        for index, (case, (handed, new)) in enumerate(cases.items()):
+        for case, (handed, new) in cases.items():
             with self.subTest(case):
-                store = self.fresh_store(str(index))
+                store = self.fresh_store(case)
                 handle(SHELL, ENV, store)
                 handle(end(OLD), ENV, store)
                 (self.root / "cleared" / "4242.json").write_text(json.dumps(handed))

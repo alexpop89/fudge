@@ -109,13 +109,9 @@ def main() -> None:
     locale.setlocale(locale.LC_ALL, "")  # so curses draws ●, ↳ and █ as themselves
     os.environ.setdefault("ESCDELAY", "25")  # Esc closes the search right away, not after a second
     logging.getLogger().addHandler(logging.NullHandler())  # with no handler, a failed check prints over the screen
-    if _stopped_for_update():
-        os.execv(sys.executable, [sys.executable, *sys.argv])  # same pane, same pid, new code
-    os._exit(0)  # F-BRAC-003: shutting Python down would wait for a git call the update check still has running
-
-
-def _stopped_for_update() -> bool:
     try:
-        return curses.wrapper(run, watch_for_updates())
+        if curses.wrapper(run, watch_for_updates()):
+            os.execv(sys.executable, [sys.executable, *sys.argv])  # same pane, same pid, new code
     except KeyboardInterrupt:
-        return False  # F-BRAC-011: Ctrl-C quits as q does, so it reaches the same exit
+        os._exit(130)  # F-BRAC-011: no traceback, no wait on git. F-BRAC-CR-004: Ctrl-C's usual status, 128 + SIGINT
+    os._exit(0)  # F-BRAC-003: shutting Python down would wait for a git call the update check still has running
