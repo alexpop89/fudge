@@ -6,7 +6,7 @@ from typing import Optional
 WORKING, WAITING, IDLE = "working", "waiting", "idle"
 UNKNOWN = "unknown"  # no source has reported a status yet
 DONE = "done"  # finished a turn while you were not looking at it; set by the panel, not by Claude
-CLOSED = "closed"  # a pinned conversation with no open session; set by the panel
+CLOSED = "closed"  # a pinned or parked conversation with no open session; set by the panel
 END = "end"  # the Claude session is gone; forget its status
 
 _BY_EVENT = {

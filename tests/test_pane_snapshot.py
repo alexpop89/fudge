@@ -7,7 +7,10 @@ from pathlib import Path
 
 from claude_projects.local_core import LocalCore, LocalPaths
 from claude_projects.pane_snapshot import build_snapshot, print_history, resume_command, write_cache
+from claude_projects.parked import ParkStore
 from claude_projects.pins import PinStore
+from claude_projects.seen_store import SeenStore
+from claude_projects.session_details import Details
 from tests.support import cli_user, write_transcript
 
 LIVE = "11111111-1111-4111-8111-111111111111"
@@ -22,7 +25,8 @@ class BuildSnapshotTest(unittest.TestCase):
         work = base / "webapp"
         work.mkdir()
         self.paths = LocalPaths(registry=base / "sessions", projects=base / "projects", status=base / "status",
-                                pins=base / "pins.json", usage=base / "usage.json", home=str(base))
+                                pins=base / "pins.json", usage=base / "usage.json", home=str(base),
+                                seen=base / "seen", parked=base / "parked")  # parked rows delete records: never the real ones
         self.paths.registry.mkdir()
         (self.paths.registry / "4242.json").write_text(json.dumps({"pid": 4242, "sessionId": LIVE, "cwd": str(work),
                                                                    "kind": "interactive", "status": "idle"}))
@@ -43,6 +47,59 @@ class BuildSnapshotTest(unittest.TestCase):
         read = []
         build_snapshot(self.paths, alive=lambda pid: pid == 4242, reader=lambda path: read.append(Path(path).stem))
         self.assertEqual(sorted(read), sorted([LIVE, PINNED]))
+
+
+class ParkedRowsTest(BuildSnapshotTest):
+    def seen_at(self, conversation_id, at):
+        SeenStore(self.paths.seen, clock=lambda: at).mark(conversation_id)
+
+    def park(self, conversation_id, name, since):
+        self.seen_at(conversation_id, 100.0)
+        details = Details(name, "done", str(Path(self.tmp.name) / "webapp"), since)
+        ParkStore(self.paths.parked, SeenStore(self.paths.seen)).mark(conversation_id, details)
+
+    def rows(self):
+        snapshot = build_snapshot(self.paths, alive=lambda pid: pid == 4242)
+        return [row for project in snapshot["projects"] for row in project["sessions"]]
+
+    def test_parked_conversations_stay_under_their_project_newest_first_and_once_when_pinned(self):
+        self.park(PINNED, "Old checkout bug", 200.0)
+        self.park(OTHER, "Unrelated", 300.5)  # newer, though its file name sorts second
+        rows = self.rows()
+        self.assertEqual([(row["id"], row["pinned"]) for row in rows[1:]], [(OTHER, False), (PINNED, True)])
+        self.assertEqual(rows[1], {"id": OTHER, "conversation": OTHER, "name": "Unrelated", "status": "closed", "parked": True,
+                                   "pinned": False, "since": 300.5, "updated": 300, "shortcut": "", "order": 10_000, "agents": []})
+
+    def test_a_parked_conversation_seen_after_it_finished_is_gone_with_its_record(self):
+        self.park(OTHER, "Unrelated", 200.0)
+        self.seen_at(OTHER, 250.0)
+        self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
+        self.assertEqual(list(self.paths.parked.iterdir()), [])
+
+    def test_a_parked_record_never_hides_or_doubles_a_conversation_that_is_open(self):
+        self.park(LIVE, "Fix login", 200.0)
+        self.assertEqual([(row["id"], row["status"]) for row in self.rows()], [(LIVE, "idle"), (PINNED, "closed")])
+        self.assertEqual([path.stem for path in self.paths.parked.iterdir()], [LIVE])
+
+    def test_a_malformed_parked_record_is_deleted_and_shows_no_row(self):
+        self.seen_at(OTHER, 0.0)  # so only its shape can keep a record out
+        good = {"since": 200.0, "name": "Unrelated", "project_dir": "/p"}
+        malformed = [{"name": "Unrelated", "project_dir": "/p"}, dict(good, since="200"), dict(good, since=True),
+                     dict(good, since=float("inf")), dict(good, name=5), dict(good, project_dir=None), [good]]
+        record = self.paths.parked / f"{OTHER}.json"
+        self.paths.parked.mkdir()
+        for saved in malformed:
+            with self.subTest(saved=saved):
+                record.write_text(json.dumps(saved))
+                self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
+                self.assertFalse(record.exists())
+
+    def test_a_file_that_is_not_named_for_a_conversation_is_left_alone(self):
+        stray = self.paths.parked / "my notes.json"
+        stray.parent.mkdir()
+        stray.write_text("{}")
+        self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
+        self.assertTrue(stray.exists())
 
 
 class ResumeCommandTest(BuildSnapshotTest):

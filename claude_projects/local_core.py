@@ -14,6 +14,7 @@ from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, pid_al
 from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, TranscriptCache
 from .history_view import HistoryView
 from .labels import CwdLabeller, ProjectLabels
+from .parked import DEFAULT_DIR as PARKED_DIR
 from .pins import DEFAULT_FILE as PINS_FILE, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
@@ -37,6 +38,7 @@ class LocalPaths:
     usage: Path = USAGE_FILE
     home: str = os.path.expanduser("~")
     seen: Path = SEEN_DIR
+    parked: Path = PARKED_DIR
 
 
 class LocalCore:
