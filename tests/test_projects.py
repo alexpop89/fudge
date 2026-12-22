@@ -69,11 +69,14 @@ class RealGitIntegrationTest(unittest.TestCase):
         (repo / "src" / "deep").mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         self.assertEqual(ProjectResolver().root_for(str(repo / "src" / "deep")), str(repo))
+        os.symlink(repo / "src", self.base / "link")  # a path reached through a link resolves to the physical top, as git reports it
+        self.assertEqual(ProjectResolver().root_for(str(self.base / "link" / "deep")), str(repo))
 
     def test_plain_directory_resolves_to_itself(self):
         self.assertEqual(ProjectResolver().root_for(str(self.base)), str(self.base))
 
     def test_missing_directory_resolves_to_itself(self):
+        (self.base / ".git").mkdir()  # a repo above it, which a missing directory must not resolve to
         missing = str(self.base / "gone")
         self.assertIsNone(git_toplevel(missing))
         self.assertEqual(ProjectResolver().root_for(missing), missing)

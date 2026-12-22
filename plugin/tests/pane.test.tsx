@@ -35,7 +35,7 @@ const CONFIG_ROWS = [
 ]
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
+type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
 
 // The engine beneath the plugin: a clock that moves when the test says, and files kept in memory.
 function engine(on: any, read: string, record: Record_ = {}) {
@@ -83,6 +83,7 @@ function engine(on: any, read: string, record: Record_ = {}) {
     const terminal = asked.includes('"list-panes"') ? record.tmux : asked.includes('"cli","list"') ? record.wezterm : undefined
     if (terminal !== undefined) return { value: { exitCode: 0, stdout: terminal, stderr: '' } }
     if (asked.includes('"--json"') && record.json) return { value: { exitCode: 0, stdout: record.json, stderr: '' } }
+    if (asked.includes('"--focus"') && record.focus instanceof Error) throw record.focus // a timeout or a failed start rejects the run
     if (asked.includes('"--focus"') && record.focus) return { value: record.focus }
     return { value: asked.includes('"--history"') && record.history ? record.history : { exitCode: 0, stdout: '', stderr: '' } }
   })
@@ -158,6 +159,17 @@ test('clicking a finished session asks for its tab first, and marks it seen even
   expect(at('--focus')).toBeGreaterThanOrEqual(0)
   expect(at('--seen')).toBeGreaterThan(at('--focus'))
   expect(toasts).toEqual(['no tab for b'])
+  await ui.unmount()
+})
+
+test('clicking a finished session marks it seen even when the switch times out', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('done'), { runs, focus: new Error('timed out') })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'open:b' }).catch(() => {}) // the engine reports the rejected switch; the mark below is what the click owes
+  expect(runs.some(run => run.includes('"--seen","b"'))).toBe(true)
   await ui.unmount()
 })
 

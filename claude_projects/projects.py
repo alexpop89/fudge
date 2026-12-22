@@ -10,7 +10,7 @@ GitRoot = Callable[[str], Optional[str]]
 
 
 def git_toplevel(cwd: str) -> Optional[str]:
-    # shortcut: trusts any .git entry (git also refuses a broken or foreign-owned one, and a cwd inside .git); ask git on a hit if it matters
+    # shortcut: trusts any .git entry (git also refuses a broken or foreign-owned one, a cwd inside .git, and answers with the on-disk letter case); ask git on a hit if it matters
     if not os.path.isdir(cwd):
         return None
     start = Path(os.path.realpath(cwd))  # git reports the physical path
