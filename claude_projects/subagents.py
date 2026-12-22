@@ -6,7 +6,8 @@ one of them still runs. Claude sends "started" again when the agent wakes up.
 
 A background command the session itself starts is a "shell" record, named by its task id and keeping the transcript
 that will say when it ends. Claude lists it at each turn end while it runs, like an agent; between turns the
-transcript's end notice for its task is what ends it (forget_finished).
+transcript's end notice for its task is what ends it (forget_finished). A /clear gives the session a new id, so
+its shell records are carried to that id's folder (clears.py).
 """
 from __future__ import annotations
 
@@ -96,10 +97,15 @@ def forget_finished(*folders: StatusStore) -> None:
             folder.delete(task_id)
 
 
+def own_shells(folder: StatusStore) -> Dict[str, dict]:
+    """The session's own shell records, by task id."""
+    return {task_id: record for task_id, record in folder.records().items() if record.get("type") == _SHELL}
+
+
 def _shells(folder: StatusStore) -> List[Tuple[str, str]]:
     """(task id, transcript) of each shell record that names a transcript."""
-    return [(task_id, record["transcript"]) for task_id, record in folder.records().items()
-            if record.get("type") == _SHELL and isinstance(record.get("transcript"), str)]
+    return [(task_id, record["transcript"]) for task_id, record in own_shells(folder).items()
+            if isinstance(record.get("transcript"), str)]
 
 
 def _background_task_id(payload: dict) -> Optional[str]:

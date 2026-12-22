@@ -7,6 +7,7 @@ import sys
 from typing import List, Mapping, Optional
 
 from .builds import name_launcher, track_build
+from .clears import carry, hand_over, take_over
 from .events import END, status_for
 from .status_store import StatusStore, default_dir
 from .subagents import track
@@ -23,15 +24,19 @@ def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     if not attended(env):
         track_build(payload, env, store)  # being listed under the session that launched it is all a headless run may do
         return
+    hand_over(payload, env, store)  # first: a /clear's SessionEnd forgets the old id's shells below
     _record_session(payload, env, store)
     name_launcher(payload, env)  # last: a failure here loses no status
 
 
 def _record_session(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
+    carried = take_over(payload, env, store)
     record = _status_record(payload, env)
     for key in session_keys(payload, env):
         _update_status(store, key, record)
         track(payload, store.child(key))
+    if carried:  # after the loop: SessionStart clears the folder first
+        carry(carried, store.child(payload["session_id"]))
 
 
 def attended(env: Mapping[str, str]) -> bool:
