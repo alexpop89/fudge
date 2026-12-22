@@ -7,9 +7,8 @@ from __future__ import annotations
 
 from typing import List
 
-from .claude_registry import is_background
-from .moves import moved_into
-from .transcripts import is_session_id
+from .claude_registry import is_conversation
+from .moves import went_on_as
 from .view_model import SessionSnapshot
 
 
@@ -20,10 +19,10 @@ class RegistrySessionSource:
         self._registry, self._transcripts = registry, transcripts
 
     def snapshots(self) -> List[SessionSnapshot]:
-        live = [(pid, entry) for pid, entry in self._registry.live_entries() if _conversation(entry)]
+        live = [(pid, entry) for pid, entry in self._registry.live_entries() if is_conversation(entry)]
         ids = {entry["sessionId"] for _, entry in live}
         return [self._snapshot(pid, entry) for pid, entry in sorted(live, key=_started)
-                if not moved_into(entry["sessionId"], ids, self._transcripts)]  # else it's the copy left behind
+                if not went_on_as(entry["sessionId"], ids, self._transcripts)]  # else it's the copy left behind
 
     def _snapshot(self, pid: int, entry: dict) -> SessionSnapshot:
         found = self._transcripts.get(entry["sessionId"])
@@ -36,11 +35,3 @@ def _started(live) -> tuple:
     pid, entry = live
     started = entry.get("startedAt")
     return (started if isinstance(started, (int, float)) and not isinstance(started, bool) else 0), pid
-
-
-def _conversation(entry: dict) -> bool:
-    """A session someone works in, not the spare process the background service keeps warm. Headless `claude -p`
-    runs also register as interactive, but with an SDK entrypoint."""
-    headless = str(entry.get("entrypoint") or "").startswith("sdk")
-    hosted = entry.get("kind") in (None, "interactive") or is_background(entry) and not entry.get("spare")
-    return hosted and not headless and is_session_id(entry.get("sessionId"))

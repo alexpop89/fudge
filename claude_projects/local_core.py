@@ -14,6 +14,7 @@ from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, attach
 from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, TranscriptCache
 from .history_view import HistoryView
 from .labels import CwdLabeller, ProjectLabels
+from .moves import FollowingRegistry
 from .pins import DEFAULT_FILE as PINS_FILE, FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
@@ -47,7 +48,8 @@ class LocalCore:
         self._wire(ProjectResolver(), paths.home)
 
     def _wire(self, resolver: ProjectResolver, home: str) -> None:
-        details = DetailsLookup(self._store, self._registry, self._seen)
+        self._shown = FollowingRegistry(self._registry, self._transcripts)
+        details = DetailsLookup(self._store, self._shown, self._seen)
         pinned = PinnedConversations(self._pins, self._index, resolver)
         self._following = FollowingPins(self._pins, self._transcripts)
         self._builder = ViewBuilder(details, resolver, pinned, home=home)
@@ -79,6 +81,8 @@ class LocalCore:
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
     def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:
-        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, never twice."""
-        record = self._store.read(session_id) or {}
-        return not (iterm_panel_running and record.get("in_iterm") is True)
+        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, never twice. A moved
+        conversation is in iTerm2 when a tab it was moved from is."""
+        ids = [session_id, *self._shown.left_behind(session_id)]
+        in_iterm = any((self._store.read(one) or {}).get("in_iterm") is True for one in ids)
+        return not (iterm_panel_running and in_iterm)

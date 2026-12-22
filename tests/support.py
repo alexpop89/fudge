@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from claude_projects.transcripts import Conversation
+
 RULE = "─" * 100
 SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
 
@@ -105,6 +107,21 @@ class FakeRegistry:
 
     def background(self):
         return dict(self.jobs)
+
+    def left_behind(self, conversation):
+        return []
+
+
+class FakeTranscripts:
+    """moves: the ids each conversation's transcript says it went on as."""
+
+    def __init__(self, moves=None, **titles):
+        self.moves, self.titles = moves or {}, titles
+
+    def get(self, session_id):
+        title = self.titles.get(session_id, "moved" if session_id in self.moves else "")
+        moved = self.moves.get(session_id, "")
+        return (Conversation(session_id, "/p", title, "prompt", continued_in=moved), 0.0) if title else None
 
 
 class FakeLauncher:

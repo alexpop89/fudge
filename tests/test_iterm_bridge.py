@@ -6,10 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from claude_projects.iterm_bridge import NOT_RUNNING, ClaudeFiles, cli_focus, focus_session, open_conversation
+from claude_projects.iterm_bridge import NOT_RUNNING, cli_focus, focus_session, open_conversation
 from claude_projects.panel_address import PanelAddress
 from claude_projects.server import PanelServer, Routes
-from tests.support import cli_user, write_transcript
 
 CLAUDE_ID = "38185197-ecb0-41dd-9ec7-1703134e950f"
 CONVERSATION = "11111111-1111-4111-8111-111111111111"
@@ -20,8 +19,8 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.address = PanelAddress(base / "panel-address.json")
-        self.files = ClaudeFiles(base / "sessions", base / "projects")
-        self.files.registry.mkdir()
+        self.registry = base / "sessions"
+        self.registry.mkdir()
         self.focused, self.resumed, self.resume_answer = [], [], {"ok": True}
         self.rows = [{"id": "GUID-1", "conversation": CLAUDE_ID, "status": "idle"}]
 
@@ -41,7 +40,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def focus(self, session_id):
         self.focused.append(session_id)
-        return session_id in ("GUID-1", "GUID-OWN")
+        return session_id == "GUID-1"
 
     async def resume(self, session_id):
         self.resumed.append(session_id)
@@ -52,7 +51,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         return await asyncio.to_thread(function, *args)
 
     async def click(self):
-        return await self.call(focus_session, CLAUDE_ID, self.address, self.files)
+        return await self.call(focus_session, CLAUDE_ID, self.address, self.registry)
 
     async def test_switches_to_the_iterm_tab_holding_a_claude_conversation(self):
         self.assertEqual(await self.click(), "")
@@ -64,23 +63,13 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.rows = [{"id": "GUID-gone", "conversation": CLAUDE_ID, "status": "idle"}]
         self.assertEqual(await self.click(), "That session is no longer open.")
 
-    def move_to_the_background(self):
-        """CONVERSATION was moved as CLAUDE_ID, whose process this test's own stands for."""
-        moved = {"type": "continued-in", "sessionId": CONVERSATION, "continuedInSessionId": CLAUDE_ID}
-        write_transcript(self.files.projects, CONVERSATION, [cli_user("p"), moved])
+    def run_in_the_background(self):
+        """The background service runs CLAUDE_ID, in a process this test's own stands for."""
         entry = {"sessionId": CLAUDE_ID, "kind": "bg", "jobId": "38185197"}
-        (self.files.registry / f"{os.getpid()}.json").write_text(json.dumps(entry))
-
-    async def test_a_background_conversation_switches_to_its_own_tab_else_the_one_it_was_moved_from(self):
-        self.move_to_the_background()
-        self.rows = [{"id": "GUID-1", "conversation": CONVERSATION, "status": "idle"}]
-        self.assertEqual(await self.click(), "")
-        self.rows.append({"id": "GUID-OWN", "conversation": CLAUDE_ID, "status": "idle"})
-        await self.click()
-        self.assertEqual((self.focused, self.resumed), (["GUID-1", "GUID-OWN"], []))
+        (self.registry / f"{os.getpid()}.json").write_text(json.dumps(entry))
 
     async def test_a_background_conversation_with_no_tab_is_opened_in_one_or_left_to_the_caller(self):
-        self.move_to_the_background()
+        self.run_in_the_background()
         self.rows = []
         self.assertEqual(await self.click(), "")
         self.assertEqual(self.resumed, [CLAUDE_ID])

@@ -1,8 +1,13 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
+from claude_projects.claude_registry import ClaudeRegistry
+from claude_projects.moves import FollowingRegistry
 from claude_projects.registry_source import RegistrySessionSource
-from claude_projects.transcripts import Conversation
 from claude_projects.view_model import SessionSnapshot
+from tests.support import FakeTranscripts
 
 A = "11111111-1111-4111-8111-111111111111"
 B = "22222222-2222-4222-8222-222222222222"
@@ -15,18 +20,6 @@ class FakeRegistry:
 
     def live_entries(self):
         return list(self.entries)
-
-
-class FakeTranscripts:
-    """moves: the ids each conversation's transcript says it went on as."""
-
-    def __init__(self, moves=None, **titles):
-        self.moves, self.titles = moves or {}, titles
-
-    def get(self, session_id):
-        title = self.titles.get(session_id, "moved" if session_id in self.moves else "")
-        moved = self.moves.get(session_id, "")
-        return (Conversation(session_id, "/p", title, "prompt", continued_in=moved), 0.0) if title else None
 
 
 def entry(session_id, started, **fields):
@@ -69,6 +62,39 @@ class MovedToTheBackgroundTest(unittest.TestCase):
 
     def test_the_old_row_is_back_once_nothing_it_went_on_as_is_running(self):
         self.assertEqual(self.listed({A: B}, entry(A, 1)), [A])
+
+
+class FollowingRegistryTest(unittest.TestCase):
+    """A was moved on as B, and B as C: process 1 is still in A's tab, 2 runs B and 3 runs C."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        entries = {1: entry(A, 1), 2: entry(B, 2, kind="bg", jobId="22222222"), 3: entry(C, 3, kind="bg", jobId="33333333")}
+        for pid, fields in entries.items():
+            (Path(self.tmp.name) / f"{pid}.json").write_text(json.dumps(fields))
+        self.alive = set(entries)
+        registry = ClaudeRegistry(Path(self.tmp.name), alive=lambda pid: pid in self.alive)
+        self.registry = FollowingRegistry(registry, FakeTranscripts({A: B, B: C}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def shown(self, pid=1):
+        return self.registry.entry_for_pid(pid)["sessionId"]
+
+    def test_a_tab_left_behind_reads_as_the_latest_open_conversation_it_went_on_as(self):
+        self.assertEqual(self.shown(), C)
+        self.assertEqual(self.registry.entry_for_job("22222222")["sessionId"], C)  # so does a tab attached to B
+        self.alive.discard(3)
+        self.assertEqual(self.shown(), B)
+        self.alive.discard(2)
+        self.assertEqual(self.shown(), A)
+
+    def test_knows_which_open_conversations_were_moved_on_to_one(self):
+        self.assertEqual(sorted(self.registry.left_behind(C)), [A, B])
+        self.assertEqual(self.registry.left_behind(A), [])
+        self.alive.discard(1)
+        self.assertEqual(self.registry.left_behind(C), [B])
 
 
 if __name__ == "__main__":

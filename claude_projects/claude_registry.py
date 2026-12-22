@@ -79,6 +79,14 @@ def is_background(entry: dict) -> bool:
     return entry.get("kind") == "bg"
 
 
+def is_conversation(entry: dict) -> bool:
+    """A session someone works in, not the spare process the background service keeps warm. Headless `claude -p`
+    runs also register as interactive, but with an SDK entrypoint."""
+    headless = str(entry.get("entrypoint") or "").startswith("sdk")
+    hosted = entry.get("kind") in (None, "interactive") or is_background(entry) and not entry.get("spare")
+    return hosted and not headless and is_session_id(entry.get("sessionId"))
+
+
 def _attachable(entry: dict) -> bool:
     """A background conversation, not the service's warm spare, with ids that are safe to use."""
     job = entry.get("jobId")

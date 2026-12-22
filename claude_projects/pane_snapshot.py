@@ -18,6 +18,7 @@ from .claude_registry import ClaudeRegistry, attach_command, pid_alive
 from .history_index import DirectTranscripts
 from .desktop import iterm_panel_running
 from .local_core import UNKNOWN_CONVERSATION, LocalCore, LocalPaths
+from .moves import FollowingRegistry
 from .pins import FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
@@ -48,7 +49,8 @@ def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool
     registry, transcripts, pins = ClaudeRegistry(paths.registry, alive), DirectTranscripts(paths.projects, reader), PinStore(paths.pins)
     resolver = ProjectResolver()
     pinned = PinnedConversations(pins, _PinnedOnly(pins, transcripts), resolver)
-    builder = ViewBuilder(DetailsLookup(StatusStore(paths.status), registry, SeenStore(paths.seen)), resolver, pinned, home=paths.home)
+    details = DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry, transcripts), SeenStore(paths.seen))
+    builder = ViewBuilder(details, resolver, pinned, home=paths.home)
     return dict(builder.build(RegistrySessionSource(registry, transcripts).snapshots()), usage=UsageReader(paths.usage)())
 
 
