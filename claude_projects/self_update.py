@@ -1,8 +1,8 @@
-"""Keeps the running panel on the latest code.
+"""Keeps Fudge on the latest code, for its two long-running users: the iTerm2 panel's script and the `fudge` view.
 
 Every two minutes: pull what was pushed (only when the folder holds an .auto-update file), then restart if the
-checkout moved since this script started, whether by that pull or by a commit made here. An update may add
-hook events, so a fresh start registers any that are missing.
+checkout moved since this process started, whether by that pull or by a commit made here. An update may add
+hook events, so the panel's fresh start registers any that are missing.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -22,12 +23,27 @@ AUTO_UPDATE = INSTALL_DIR / ".auto-update"  # presence opts in to pulling; resta
 
 
 async def keep_current(server) -> None:
+    await follow(lambda: restart(server))
+
+
+def watch_for_updates() -> threading.Event:
+    """The same check run beside the `fudge` view's screen; the event is set once the view should restart."""
+    updated = threading.Event()
+
+    async def tell() -> None:
+        updated.set()
+
+    threading.Thread(target=asyncio.run, args=(follow(tell),), daemon=True).start()
+    return updated
+
+
+async def follow(restart: Callable[[], Awaitable[None]]) -> None:
     git = Git(INSTALL_DIR)
     started = await asyncio.to_thread(head, git)
     while True:
         await asyncio.sleep(UPDATE_SECONDS)
         try:
-            await check_once(git, started, lambda: restart(server))
+            await check_once(git, started, restart)
         except Exception:  # noqa: BLE001 - a failed check must not stop the next one
             logging.exception("Fudge could not check for updates")
 

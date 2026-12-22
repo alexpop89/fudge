@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -8,21 +9,29 @@ from claude_projects import self_update
 from claude_projects.installer import EVENTS
 
 OURS = "/usr/bin/python3 /x/record_status.py"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FakeGit:
-    """Answers rev-parse HEAD with a scripted commit, and anything else as a clean, current checkout."""
+    """Answers rev-parse HEAD with each scripted commit in turn, then the last one from there on (a scripted
+    exception is raised), and anything else as a clean, current checkout."""
 
-    def __init__(self, sha):
-        self.sha, self.calls = sha, []
+    def __init__(self, *heads):
+        self.heads, self.calls = list(heads), []
 
     def __call__(self, *args):
         self.calls.append(args)
         if args == ("rev-parse", "HEAD"):
-            return 0, self.sha
+            return 0, self._next_head()
         if args[:2] == ("rev-list", "--count"):
             return 0, "0"
         return 0, ""
+
+    def _next_head(self):
+        answer = self.heads.pop(0) if len(self.heads) > 1 else self.heads[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 class CheckOnceTest(unittest.IsolatedAsyncioTestCase):
@@ -56,6 +65,39 @@ class CheckOnceTest(unittest.IsolatedAsyncioTestCase):
         self.marker.touch()
         await self.check(git)
         self.assertIn(("fetch", "--quiet"), git.calls)
+
+
+class FollowTest(unittest.TestCase):
+    def test_tells_its_restart_once_new_code_landed_even_after_a_failing_check(self):
+        # F-BRAC-002: the real check_once, so the git and the starting commit the loop hands it are pinned too
+        git = FakeGit("abc", OSError("no git"), "def")
+        # Only the two checks' waits are instant. The watcher outlives the test asleep in its third, real wait, so no
+        # git call is in flight when the run exits.
+        instant, sleep = iter((0, 0)), asyncio.sleep
+        with mock.patch.multiple(self_update, AUTO_UPDATE=ROOT / "no-such-file", Git=lambda folder: git), \
+                mock.patch.object(asyncio, "sleep", lambda seconds: sleep(next(instant, seconds))), \
+                self.assertLogs(level="ERROR"):
+            self.assertTrue(self_update.watch_for_updates().wait(2))
+
+
+class KeepCurrentTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_panel_restarts_only_when_its_check_says_so(self):
+        server = object()
+        with mock.patch.object(self_update, "follow") as follow, mock.patch.object(self_update, "restart") as restart:
+            await self_update.keep_current(server)
+            restart.assert_not_called()
+            await follow.call_args.args[0]()
+        restart.assert_awaited_once_with(server)
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_every_release_reaches_plugin_installs(self):
+        # A version in either file pins installs to it: Claude Code updates the pane only when the version changes
+        manifest = json.loads((ROOT / "plugin/.claude-plugin/plugin.json").read_text())
+        catalog = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())["plugins"]
+        listed = next(entry for entry in catalog if entry["name"] == "fudge")
+        self.assertNotIn("version", manifest)
+        self.assertNotIn("version", listed)
 
 
 class EnsureHooksTest(unittest.TestCase):

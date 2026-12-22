@@ -3,12 +3,22 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.updater import Git, head, pull
 
 
 def run(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+class GitTest(unittest.TestCase):
+    def test_runs_git_in_its_own_session_with_no_terminal_input(self):
+        # F-BRAC-001: a terminal's Ctrl-C or hang-up never reaches git mid-merge, and git can't prompt over the view
+        with mock.patch("claude_projects.updater.subprocess.run") as ran:
+            Git(Path("."))("rev-parse", "HEAD")
+        passed = ran.call_args.kwargs
+        self.assertEqual((passed.get("start_new_session"), passed.get("stdin")), (True, subprocess.DEVNULL))
 
 
 class PullTest(unittest.TestCase):

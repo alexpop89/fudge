@@ -1,6 +1,5 @@
 {
   "name": "fudge",
-  "version": "0.3.0",
   "description": "Every Claude Code session on your Mac in a pane beside the chat: what needs you, what finished, agents and plan usage",
   "types": "./types/index.d.ts",
   "userConfig": {

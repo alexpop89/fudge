@@ -21,8 +21,9 @@ class Git:
 
     def __call__(self, *args: str) -> Tuple[int, str]:
         try:
+            # F-BRAC-001: no terminal signal or prompt reaches git; a merge cut short would block every later pull
             done = subprocess.run([self._git, "-C", str(self._folder), *args], capture_output=True, text=True,
-                                  timeout=_TIMEOUT, check=False)
+                                  timeout=_TIMEOUT, check=False, start_new_session=True, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             return 1, ""
         return done.returncode, done.stdout.strip()
