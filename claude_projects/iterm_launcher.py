@@ -5,6 +5,8 @@ import logging
 import shlex
 from typing import Awaitable, Callable
 
+from .claude_registry import attach_command
+
 
 class LaunchFailed(Exception):
     """iTerm2 could not open the tab or accept the command."""
@@ -22,10 +24,17 @@ class ItermLauncher:
         self._create_tab = create_tab
 
     async def open(self, cwd: str, session_id: str) -> str:
-        """Returns the new tab's iTerm2 session id."""
+        """Resumes the conversation in a new tab and returns the tab's iTerm2 session id."""
+        return await self._type(resume_command(cwd, session_id))
+
+    async def attach(self, job: str) -> str:
+        """The same, for a conversation the background service runs."""
+        return await self._type(attach_command(job) + "\r")
+
+    async def _type(self, command: str) -> str:
         try:
             session = _tab_session(await self._create_tab())
-            await session.async_send_text(resume_command(cwd, session_id), suppress_broadcast=True)
+            await session.async_send_text(command, suppress_broadcast=True)
             await session.async_activate(select_tab=True, order_window_front=True)
             return session.session_id
         except Exception as error:  # noqa: BLE001 - iTerm2 raises its own types; the caller only needs "failed"

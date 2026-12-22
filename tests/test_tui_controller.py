@@ -94,6 +94,11 @@ class ControllerTest(unittest.TestCase):
         self.keys("enter")
         self.assertEqual(self.app.message, "That session is no longer open.")
 
+    def test_a_background_conversation_with_no_iterm_panel_gets_its_command_copied(self):
+        self.effects.focus_problem = None
+        self.keys("click:s:b", "enter")
+        self.assertEqual(self.effects.copied, ["claude --resume conv-b"])  # whatever the core says reopens it
+
     def test_enter_on_a_closed_conversation_opens_it_in_a_new_iterm_tab_when_the_panel_runs(self):
         self.effects.open_answer = ""
         self.app.key("double:c:old")

@@ -22,7 +22,7 @@ _CLEAR = "clear"  # what Claude Code calls /clear, both as SessionEnd's reason a
 
 def hand_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     """At a /clear's SessionEnd, files the ending id's running shells under the Claude process id."""
-    pid, old = _claude_pid(env), payload.get("session_id")
+    pid, old = claude_pid(env), payload.get("session_id")
     if not (pid and _ends_by_clear(payload) and is_session_id(old)):
         return
     folder = store.child(old)
@@ -33,7 +33,7 @@ def hand_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> None
 def take_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> Dict[str, dict]:
     """The shells a /clear handed to this session, by task id; the id they came from is noted for its builds. Every
     SessionStart drops its process's hand-over, so one left behind never reaches a later process that reuses the pid."""
-    pid = _claude_pid(env)
+    pid = claude_pid(env)
     if not pid or payload.get("hook_event_name") != _START:
         return {}
     handed = _pop(store.child(_FOLDER), pid)
@@ -46,7 +46,8 @@ def carry(shells: Mapping[str, dict], folder: StatusStore) -> None:
             folder.write(task_id, record)
 
 
-def _claude_pid(env: Mapping[str, str]) -> Optional[str]:
+def claude_pid(env: Mapping[str, str]) -> Optional[str]:
+    """The id of the Claude process running this hook, as text."""
     pid = env.get(_PID_VAR, "")
     return pid if pid.isascii() and pid.isdigit() else None
 

@@ -13,12 +13,12 @@ import iterm2
 from .auto_namer import AutoNamer
 from .claude_registry import ClaudeRegistry
 from .events import DONE, WAITING
-from .history_index import HistoryIndex
+from .history_index import HistoryIndex, TranscriptCache
 from .history_view import HistoryView
 from .iterm_launcher import ItermLauncher
 from .open_conversations import OpenConversations
 from .panel_address import PanelAddress
-from .pins import PinnedConversations, PinStore
+from .pins import FollowingPins, PinnedConversations, PinStore
 from .iterm_source import ItermSessionSource
 from .iterm_terminal import ItermTerminal
 from .labels import CwdLabeller, ProjectLabels
@@ -51,7 +51,8 @@ def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenSto
     details = DetailsLookup(StatusStore(default_dir(os.environ)), registry, seen)
     builder = ViewBuilder(details, resolver, PinnedConversations(pins, index, resolver))
     history = _history_services(index, _open_conversations(app, registry), _tab_opener(app, connection))
-    return Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, registry), *history, UsageReader(), pins)
+    return Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, registry), *history, UsageReader(),
+                    FollowingPins(pins, TranscriptCache(index)))
 
 
 def _tab_opener(app: iterm2.App, connection: iterm2.Connection):

@@ -31,7 +31,7 @@ class DetailsLookup:
         self._store, self._registry, self._seen = store, registry, seen
 
     def details_for(self, snapshot) -> Details:
-        entry = self._registry.entry_for_pid(snapshot.pid)
+        entry = self._registry.entry_for_job(snapshot.attached) or self._registry.entry_for_pid(snapshot.pid)
         record = self._store.read(snapshot.session_id) or {}
         status, since = _status(entry, record)
         conversation = _text(entry.get("sessionId")) or _text(record.get("claude_session_id"))

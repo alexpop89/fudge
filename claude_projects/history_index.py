@@ -7,10 +7,30 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from .transcripts import Conversation, is_session_id, read_conversation
+from .transcripts import Conversation, is_session_id, read_conversation, read_conversation_fast
 
 DEFAULT_DIR = Path.home() / ".claude" / "projects"
 Found = Tuple[Conversation, float]  # the conversation and its file's mtime (last activity)
+
+
+class DirectTranscripts:
+    """get(session_id) -> (Conversation, mtime), reading just that conversation's transcript, and only once: make one
+    for each job."""
+
+    def __init__(self, projects: Path = DEFAULT_DIR, reader: Callable = read_conversation_fast):
+        self._projects, self._reader = Path(projects), reader
+        self._found: Dict[str, Optional[Found]] = {}
+
+    def get(self, session_id: str) -> Optional[Found]:
+        if session_id not in self._found:
+            self._found[session_id] = self._newest(session_id)
+        return self._found[session_id]
+
+    def _newest(self, session_id: str) -> Optional[Found]:
+        # the newest file, and a link over the file it points at, as HistoryIndex chooses
+        paths = sorted(self._projects.glob(f"*/{session_id}.jsonl"), key=lambda path: (path.stat().st_mtime, path.is_symlink()))
+        conversation = self._reader(paths[-1]) if paths else None
+        return (conversation, paths[-1].stat().st_mtime) if conversation else None
 
 
 class _Cached(NamedTuple):

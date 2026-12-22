@@ -35,6 +35,13 @@ class DetailsLookupTest(unittest.TestCase):
     def test_derived_registry_name_keeps_the_terminal_title(self):
         self.assertEqual(details(dict(USER_ENTRY, name="byte-d5", nameSource="derived")).name, "Chat")
 
+    def test_a_tab_attached_to_a_background_session_reads_as_that_conversation(self):
+        bg = dict(USER_ENTRY, sessionId=SID, jobId="38185197")
+        registry = FakeRegistry({7: bg})  # the tab's own process, pid 42, has no entry
+        attached = SessionSnapshot("s1", "Chat", "/terminal/cwd", pid=42, attached="38185197")
+        result = DetailsLookup(FakeStore(), registry, FakeSeen()).details_for(attached)
+        self.assertEqual((result.conversation_id, result.status, result.project_dir), (SID, "working", "/p/pawpy"))
+
     def test_falls_back_to_hook_record_without_registry(self):
         result = details(None, {"status": "waiting", "project_dir": "/p/pawpy"})
         self.assertEqual(result, Details("Chat", "waiting", "/p/pawpy"))

@@ -13,8 +13,8 @@ from typing import Iterable, List, Optional, Set, Tuple
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _QUEUE_MARK, _TASK_ID = b'"type":"queue-operation"', re.compile(r"<task-id>([^<]+)</task-id>")
-_TITLE_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle"}
-_USER_MARK, _TITLE_MARKS, _CWD_MARK = '"type":"user"', ('"type":"custom-title"', '"type":"ai-title"'), '"cwd":'
+_LATEST_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle", "continued-in": "continuedInSessionId"}  # the last of each wins
+_USER_MARK, _LATEST_MARKS, _CWD_MARK = '"type":"user"', tuple(f'"type":"{kind}"' for kind in _LATEST_KEYS), '"cwd":'
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")  # how Claude Code turns the folder it was started in into a transcript folder name
 _PROMPT_CHARS, _TITLE_CHARS, UNTITLED = 200, 80, "Untitled conversation"
 _TAIL_BYTES = 1 << 20  # how much of a transcript's end is read: Claude re-writes titles and task end notices there, and the file grows without bound
@@ -28,6 +28,7 @@ class Conversation:
     prompt: str
     named: bool = False  # it has a custom title, from the user or from /rename
     ai_title: str = ""  # the title Claude writes for the terminal tab, set once near the start
+    continued_in: str = ""  # the id it went on as, once moved to Claude Code's background service
 
 
 def is_session_id(text) -> bool:
@@ -45,9 +46,8 @@ def read_conversation(path) -> Optional[Conversation]:
 
 
 def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = _TAIL_BYTES) -> Optional[Conversation]:
-    """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt
-    sits near the start and Claude keeps re-writing the latest titles near the end. A title given long ago in a
-    file that grew a lot since can be missed; open sessions take their names from Claude's registry instead."""
+    """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt near the
+    start, the latest titles and a move near the end. An old title can be missed; open sessions are named by the registry."""
     try:
         size = os.path.getsize(path)
         if size <= limit:
@@ -107,7 +107,7 @@ def user_prompts(path) -> List[str]:
 
 class _Scan:
     def __init__(self):
-        self.user, self.prompt, self.titles, self.last = None, "", {}, ""
+        self.user, self.prompt, self.latest, self.last = None, "", {}, ""
 
     @classmethod
     def of(cls, lines: Iterable[str]) -> "_Scan":
@@ -125,8 +125,8 @@ class _Scan:
     def take(self, record: dict) -> bool:
         """False once the file can no longer be a conversation we list."""
         kind = record.get("type")
-        if kind in _TITLE_KEYS:
-            self.titles[kind] = _text(record.get(_TITLE_KEYS[kind])) or self.titles.get(kind, "")
+        if kind in _LATEST_KEYS:
+            self.latest[kind] = _text(record.get(_LATEST_KEYS[kind])) or self.latest.get(kind, "")
             return True
         return kind != "user" or self._take_user(record)
 
@@ -141,9 +141,9 @@ class _Scan:
     def conversation(self, session_id: str, folder: str) -> Optional[Conversation]:
         if self.user is None or not _listable(self.user):
             return None
-        title = self.titles.get("custom-title") or self.titles.get("ai-title") or self.prompt[:_TITLE_CHARS]
-        named, ai_title = bool(self.titles.get("custom-title")), self.titles.get("ai-title", "")
-        return Conversation(session_id, self._started_in(folder), title.strip() or UNTITLED, self.prompt, named, ai_title)
+        title = (self.latest.get("custom-title") or self.latest.get("ai-title") or self.prompt[:_TITLE_CHARS]).strip() or UNTITLED
+        named, ai_title, moved = bool(self.latest.get("custom-title")), self.latest.get("ai-title", ""), self.latest.get("continued-in")
+        return Conversation(session_id, self._started_in(folder), title, self.prompt, named, ai_title, moved if is_session_id(moved) else "")
 
     def _started_in(self, folder: str) -> str:
         """Records carry the shell's folder, which moves below the one Claude was started in, and the transcript's
@@ -157,7 +157,7 @@ class _Scan:
 
 
 def _record(line: str, wants_user: bool) -> Optional[dict]:
-    if not (any(mark in line for mark in _TITLE_MARKS) or (wants_user and _USER_MARK in line)):
+    if not (any(mark in line for mark in _LATEST_MARKS) or (wants_user and _USER_MARK in line)):
         return None
     try:
         record = json.loads(line)

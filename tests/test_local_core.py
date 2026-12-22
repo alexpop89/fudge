@@ -63,9 +63,25 @@ class LocalCoreTest(unittest.TestCase):
         self.assertEqual(self.sessions()[CLOSED]["status"], "closed")
         self.assertNotIn(CLOSED, [row["id"] for row in self.core.history()["conversations"]])
 
+    def test_a_pinned_conversation_that_was_moved_is_unpinned_from_what_it_went_on_as(self):
+        new = "44444444-4444-4444-8444-444444444444"
+        moved = {"type": "continued-in", "sessionId": CLOSED, "continuedInSessionId": new}
+        write_transcript(self.paths.projects, CLOSED, [cli_user("old bug", cwd=str(self.workdir)), moved])
+        write_transcript(self.paths.projects, new, [cli_user("old bug", cwd=str(self.workdir))])
+        self.core.pin(CLOSED, True)
+        self.assertEqual(sorted(self.sessions()), sorted([LIVE, new]))
+        self.assertNotIn(new, [row["id"] for row in self.core.history()["conversations"]])
+        self.core.pin(new, False)
+        self.assertEqual(list(self.sessions()), [LIVE])
+
     def test_resume_command_for_a_closed_conversation(self):
         command, problem = self.core.resume_command(CLOSED)
         self.assertEqual((command, problem), (f"cd {self.workdir} && claude --resume {CLOSED}", ""))
+
+    def test_a_live_background_conversation_is_attached_to_never_resumed(self):
+        entry = json.loads((self.paths.registry / "4242.json").read_text())
+        (self.paths.registry / "4242.json").write_text(json.dumps(dict(entry, kind="bg", jobId="11111111")))
+        self.assertEqual(self.core.resume_command(LIVE), ("command claude attach 11111111", ""))
 
     def test_resume_refuses_open_unknown_or_vanished_conversations(self):
         self.assertEqual(self.core.resume_command(LIVE), ("", "That conversation is already open."))

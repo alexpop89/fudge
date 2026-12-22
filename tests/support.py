@@ -89,26 +89,40 @@ class FakeApp:
 
 
 class FakeRegistry:
-    def __init__(self, entries=None, live=()):
-        self.entries, self.live = entries or {}, set(live)
+    """jobs: the conversations the background service runs, each with the id `claude attach` takes."""
+
+    def __init__(self, entries=None, live=(), jobs=None):
+        self.entries, self.live, self.jobs = entries or {}, set(live), jobs or {}
 
     def entry_for_pid(self, pid):
         return self.entries.get(pid, {})
 
+    def entry_for_job(self, job):
+        return next((entry for entry in self.entries.values() if job and entry.get("jobId") == job), {})
+
     def live_session_ids(self):
         return set(self.live)
+
+    def background(self):
+        return dict(self.jobs)
 
 
 class FakeLauncher:
     """Records what Resumer asked to open; raises `error` instead when given one."""
 
     def __init__(self, error=None):
-        self.opened, self.error = [], error
+        self.opened, self.attached, self.error = [], [], error
 
     async def open(self, cwd, session_id):
         if self.error:
             raise self.error
         self.opened.append((cwd, session_id))
+        return "T-NEW"
+
+    async def attach(self, job):
+        if self.error:
+            raise self.error
+        self.attached.append(job)
         return "T-NEW"
 
 

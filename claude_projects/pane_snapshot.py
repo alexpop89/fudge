@@ -14,11 +14,11 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from .claude_registry import ClaudeRegistry, pid_alive
-from .history_index import Found
+from .claude_registry import ClaudeRegistry, attach_command, pid_alive
+from .history_index import DirectTranscripts
 from .desktop import iterm_panel_running
 from .local_core import UNKNOWN_CONVERSATION, LocalCore, LocalPaths
-from .pins import PinnedConversations, PinStore
+from .pins import FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
 from .resumer import ALREADY_OPEN, folder_problem
@@ -33,24 +33,11 @@ CACHE_FILE = default_dir(os.environ).parent / "pane-state.json"
 HISTORY_FILE = CACHE_FILE.with_name("pane-history.json")
 
 
-class DirectTranscripts:
-    """get(session_id) -> (Conversation, mtime), reading just that conversation's transcript."""
-
-    def __init__(self, projects: Path, reader: Callable = read_conversation_fast):
-        self._projects, self._reader = Path(projects), reader
-
-    def get(self, session_id: str) -> Optional[Found]:
-        # the newest file, and a link over the file it points at, as HistoryIndex chooses
-        paths = sorted(self._projects.glob(f"*/{session_id}.jsonl"), key=lambda path: (path.stat().st_mtime, path.is_symlink()))
-        conversation = self._reader(paths[-1]) if paths else None
-        return (conversation, paths[-1].stat().st_mtime) if conversation else None
-
-
 class _PinnedOnly:
-    """An index of just the pinned conversations, which is all PinnedConversations needs."""
+    """An index of just the pinned conversations and what they were moved on to, all PinnedConversations needs."""
 
     def __init__(self, pins: PinStore, transcripts: DirectTranscripts):
-        self._pins, self._transcripts = pins, transcripts
+        self._pins, self._transcripts = FollowingPins(pins, transcripts), transcripts
 
     def entries(self):
         return [found for found in map(self._transcripts.get, sorted(self._pins.ids())) if found]
@@ -67,7 +54,11 @@ def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool
 
 def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive):
     """(command to paste into a terminal, "") or ("", why not), reading only that conversation's transcript."""
-    if session_id in ClaudeRegistry(paths.registry, alive).live_session_ids():
+    registry = ClaudeRegistry(paths.registry, alive)
+    job = registry.background().get(session_id)
+    if job:
+        return attach_command(job), ""
+    if session_id in registry.live_session_ids():
         return "", ALREADY_OPEN
     found = DirectTranscripts(paths.projects).get(session_id) if is_session_id(session_id) else None
     problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION

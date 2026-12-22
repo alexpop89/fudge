@@ -20,6 +20,7 @@ class SessionSnapshot:
     cwd: str
     shortcut: str = ""
     pid: Optional[int] = None
+    attached: str = ""  # the background session it is attached to, whose conversation it shows
 
 
 class ViewBuilder:

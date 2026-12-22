@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
-from typing import Callable, Iterator, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from .events import IDLE, WAITING, WORKING
+from .transcripts import is_session_id
 
 DEFAULT_DIR = Path.home() / ".claude" / "sessions"
+_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # it is typed into a terminal, so nothing a shell or a tty acts on
 # "shell": the turn ended but a background shell (a build, a test run) still runs, so the session is still working.
 _PANEL_STATUS = {"busy": WORKING, "shell": WORKING, "waiting": WAITING, "idle": IDLE}
 
@@ -44,6 +47,16 @@ class ClaudeRegistry:
         ids = (entry.get("sessionId") for entry in self._live_entries())
         return {session_id for session_id in ids if isinstance(session_id, str)}
 
+    def background(self) -> Dict[str, str]:
+        """conversation id -> the id `claude attach` takes, for each one the background service runs."""
+        return {entry["sessionId"]: entry["jobId"] for entry in self._live_entries() if _attachable(entry)}
+
+    def entry_for_job(self, job: str) -> dict:
+        """The background session `claude attach <job>` shows, so its tab reads as that conversation; {} for no job."""
+        if not job:
+            return {}
+        return next((entry for entry in self._live_entries() if _attachable(entry) and entry["jobId"] == job), {})
+
     def live_entries(self) -> List[Tuple[int, dict]]:
         """(pid, entry) for every Claude process still running."""
         return [(pid, entry) for pid, entry in ((pid, self.entry_for_pid(pid)) for pid in self._pids() if self._alive(pid))
@@ -58,6 +71,25 @@ class ClaudeRegistry:
         except OSError:
             names = []
         return (int(name) for name in names if name.isascii() and name.isdigit())
+
+
+def is_background(entry: dict) -> bool:
+    """A session Claude Code's background service runs, moved there from a terminal or started there: it has no
+    terminal of its own."""
+    return entry.get("kind") == "bg"
+
+
+def _attachable(entry: dict) -> bool:
+    """A background conversation, not the service's warm spare, with ids that are safe to use."""
+    job = entry.get("jobId")
+    named = is_session_id(entry.get("sessionId")) and isinstance(job, str) and _JOB_ID.fullmatch(job) is not None
+    return is_background(entry) and not entry.get("spare") and named
+
+
+def attach_command(job: str) -> str:
+    """Opens a background conversation in a terminal. `command` passes over an alias: with a flag before `attach`,
+    Claude Code starts a new session with these words as its prompt instead (seen on 2.1.356)."""
+    return f"command claude attach {job}"
 
 
 def panel_status(entry: dict) -> Optional[str]:
