@@ -1,13 +1,15 @@
-"""Keeps a conversation's background shells listed after /clear, which gives it a new id in the same Claude process.
+"""Keeps a conversation's background shells and builds listed after /clear, which gives it a new id in the same process.
 
 SessionEnd(clear) hands the old id's shells over in cleared/<claude pid>.json and the SessionStart that follows takes
-them: the process id is what the pair shares in any terminal.
+them: the process id is what the pair shares in any terminal. Its builds stay where they are filed (builds.py); the
+new id only takes note of the old one.
 """
 from __future__ import annotations
 
 import contextlib
 from typing import Dict, Mapping, Optional
 
+from .builds import remember_clear
 from .status_store import StatusStore
 from .subagents import forget_finished, own_shells
 from .transcripts import is_session_id
@@ -29,13 +31,13 @@ def hand_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> None
 
 
 def take_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> Dict[str, dict]:
-    """The shells a /clear handed to this session, by task id. Every SessionStart drops its process's hand-over, so
-    one left behind never reaches a later process that reuses the pid."""
+    """The shells a /clear handed to this session, by task id; the id they came from is noted for its builds. Every
+    SessionStart drops its process's hand-over, so one left behind never reaches a later process that reuses the pid."""
     pid = _claude_pid(env)
     if not pid or payload.get("hook_event_name") != _START:
         return {}
     handed = _pop(store.child(_FOLDER), pid)
-    return _retargeted(_accepted(payload, handed), payload.get("transcript_path"))
+    return _accept(payload, handed, store) if _is_accepted(payload, handed) else {}
 
 
 def carry(shells: Mapping[str, dict], folder: StatusStore) -> None:
@@ -59,14 +61,16 @@ def _pop(handovers: StatusStore, pid: str) -> Optional[dict]:
     return handed
 
 
-def _accepted(payload: dict, handed) -> Dict[str, dict]:
-    """The handed shells, if a /clear started this session and they come from another one."""
+def _is_accepted(payload: dict, handed) -> bool:
+    """Whether a /clear started this session and the hand-over is whole and comes from another one."""
     if payload.get("source") != _CLEAR or not isinstance(handed, dict):
-        return {}
-    if not _follows(payload.get("session_id"), handed.get("session_id")):
-        return {}
-    shells = handed.get("shells")
-    return shells if _are_records(shells) else {}
+        return False
+    return _follows(payload.get("session_id"), handed.get("session_id")) and _are_records(handed.get("shells"))
+
+
+def _accept(payload: dict, handed: dict, store: StatusStore) -> Dict[str, dict]:
+    remember_clear(store, payload["session_id"], handed["session_id"])  # with or without shells: builds are apart
+    return _retargeted(handed["shells"], payload.get("transcript_path"))
 
 
 def _follows(new, old) -> bool:
