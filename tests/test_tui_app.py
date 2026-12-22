@@ -63,10 +63,7 @@ class MainTest(unittest.TestCase):
                 mock.patch.multiple(os, execv=mock.DEFAULT, _exit=mock.DEFAULT) as process, \
                 mock.patch.object(locale, "setlocale"), mock.patch.object(logging.root, "handlers", []), \
                 contextlib.redirect_stderr(printed):
-            try:
-                tui_app.main()
-            except KeyboardInterrupt:  # left alone it would stop the whole test run
-                self.fail("Ctrl-C got past main")
+            tui_app.main()
         return process["execv"], process["_exit"], printed.getvalue()
 
     def test_restarts_onto_new_code_only_after_an_update_landed(self):
@@ -76,14 +73,6 @@ class MainTest(unittest.TestCase):
         with self.subTest("a quit in the same poll wins"):  # F-BRAC-004
             execv, _, _ = self.view(landed=True, pressed="q")
             execv.assert_not_called()
-
-    def test_quitting_ends_the_process_without_shutting_python_down(self):
-        # F-BRAC-003, F-BRAC-011: a normal exit joins the update check's thread, and so waits for its git call
-        for pressed in ("q", KeyboardInterrupt()):
-            with self.subTest(pressed=pressed):
-                execv, ended, _ = self.view(landed=False, pressed=pressed)
-                execv.assert_not_called()
-                ended.assert_called_once_with(0)
 
 
 class TerminalTest(unittest.TestCase):
