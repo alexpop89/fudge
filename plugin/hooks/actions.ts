@@ -16,9 +16,9 @@ const settingsOpen = atom({ plugin: 'fudge', key: 'settingsOpen' } as const, fal
 type $ = EngineInterface
 
 export async function openSession($: $, conversation: string, status: string): Promise<void> {
-  if (status === 'done') await markSeen($, conversation) // seen everywhere, even where switching tabs isn't possible
-  const ran = await runFudge($, ['--focus', conversation])
+  const ran = await runFudge($, ['--focus', conversation]) // the switch goes first; marking seen and the refresh can wait
   if (ran?.exitCode !== 0) $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+  if (status === 'done') await markSeen($, conversation) // seen everywhere, even where switching tabs isn't possible
 }
 
 export async function openClosed($: $, id: string): Promise<void> {

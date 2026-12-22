@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.projects import ProjectResolver, git_toplevel
 
@@ -42,7 +43,6 @@ class ProjectResolverTest(unittest.TestCase):
         self.assertEqual(len(git_root.calls), 2)
 
 
-@unittest.skipUnless(shutil.which("git"), "git not installed")
 class RealGitIntegrationTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -51,6 +51,19 @@ class RealGitIntegrationTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_finding_the_repo_starts_no_process(self):
+        (self.base / "pawpy" / ".git").mkdir(parents=True)
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("started a process")):
+            self.assertEqual(git_toplevel(str(self.base / "pawpy")), str(self.base / "pawpy"))
+
+    def test_a_worktree_inside_a_repo_resolves_to_the_worktree(self):
+        (self.base / ".git").mkdir()
+        worktree = self.base / ".worktrees" / "branch"
+        (worktree / "src").mkdir(parents=True)
+        (worktree / ".git").write_text("gitdir: elsewhere\n")  # a linked worktree's .git is a file
+        self.assertEqual(git_toplevel(str(worktree / "src")), str(worktree))
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_subdirectory_of_a_repo_resolves_to_the_repo(self):
         repo = self.base / "pawpy"
         (repo / "src" / "deep").mkdir(parents=True)
