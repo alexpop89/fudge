@@ -1,14 +1,21 @@
-"""Fudge in any terminal: `fudge` draws the panel in the pane it runs in. Curses lives here and only here."""
+"""Fudge in any terminal: `fudge` draws the panel in the pane it runs in. Curses lives here and only here.
+
+It restarts itself onto new code once an update lands, and quitting it never waits for the update check.
+"""
 from __future__ import annotations
 
 import curses
 import locale
+import logging
 import os
+import sys
+import threading
 from typing import Optional, Sequence
 
 from .desktop import copy, iterm_panel_running, notify
 from .iterm_bridge import NOT_RUNNING, focus_session, open_conversation
 from .local_core import LocalCore
+from .self_update import watch_for_updates
 from .tui_controller import Controller
 from .tui_draw import draw
 from .tui_model import Line
@@ -60,18 +67,20 @@ def _attributes() -> dict:
     return dict(attrs, bold=curses.A_BOLD, **{name: curses.A_DIM for name in _DIM})
 
 
-def run(window) -> None:
+def run(window, updated: threading.Event) -> bool:
+    """Draws until a quit or an update, and answers whether it stopped for the update."""
     curses.curs_set(0)
     window.timeout(_POLL_MS)
     curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON1_DOUBLE_CLICKED)
     app, screen, scroll = Controller(LocalCore(), Effects()), CursesScreen(window), 0
-    while app.running:
+    while app.running and not updated.is_set():
         app.tick()
         body = app.body()
         scroll = draw(screen, body, app.footer(window.getmaxyx()[1] - 1), app.ui.selected, app.message, scroll)
         name = _read(window, body, scroll)
         if name:
             app.key(name)
+    return app.running  # F-BRAC-004: a quit in the same poll as the update wins
 
 
 def _read(window, body: Sequence[Line], scroll: int) -> str:
@@ -99,4 +108,14 @@ def _mouse(body: Sequence[Line], scroll: int) -> str:
 def main() -> None:
     locale.setlocale(locale.LC_ALL, "")  # so curses draws ●, ↳ and █ as themselves
     os.environ.setdefault("ESCDELAY", "25")  # Esc closes the search right away, not after a second
-    curses.wrapper(run)
+    logging.getLogger().addHandler(logging.NullHandler())  # with no handler, a failed check prints over the screen
+    if _stopped_for_update():
+        os.execv(sys.executable, [sys.executable, *sys.argv])  # same pane, same pid, new code
+    os._exit(0)  # F-BRAC-003: shutting Python down would wait for a git call the update check still has running
+
+
+def _stopped_for_update() -> bool:
+    try:
+        return curses.wrapper(run, watch_for_updates())
+    except KeyboardInterrupt:
+        return False  # F-BRAC-011: Ctrl-C quits as q does, so it reaches the same exit
