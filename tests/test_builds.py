@@ -1,14 +1,17 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from claude_projects.builds import LAUNCHER_ENV, name_launcher, track_build
+from claude_projects.builds import LAUNCHER_ENV, name_launcher, remember_clear, running_builds, track_build
 from claude_projects.status_store import StatusStore
 
 LAUNCHER = "38185197-ecb0-41dd-9ec7-1703134e950f"
 BUILD = "9b0d2c51-5f4e-4f55-8a53-0c0e2a7f1d11"
 OWN_ID = "6c1f0a0e-2b7d-4d0c-9a39-8f2f3c1d5e77"
+# the ids the launcher's conversation gets at each /clear
+NEW1, NEW2, NEW3 = (f"5c1f0a6e-2b77-4a4b-9d3f-8e2c6b1a7f2{n}" for n in (1, 2, 3))
 
 
 def event(name, session_id=BUILD, **fields):
@@ -83,6 +86,40 @@ class TrackBuildTest(unittest.TestCase):
             with self.subTest(name):
                 track_build(payload, env, self.store)
                 self.assertEqual(list(Path(self.tmp.name).rglob("*")), [])
+
+
+class ClearedConversationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = StatusStore(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def listed(self, conversation):
+        return [row["id"] for row in running_builds(self.store, conversation, lambda: {BUILD, OWN_ID})]
+
+    def test_lists_builds_filed_under_the_ids_a_conversation_was_cleared_from(self):
+        track_build(event("SessionStart"), {LAUNCHER_ENV: LAUNCHER}, self.store)
+        remember_clear(self.store, NEW1, LAUNCHER)
+        self.assertEqual(self.listed(NEW1), [BUILD])
+        remember_clear(self.store, NEW2, NEW1)
+        self.assertEqual(self.listed(NEW2), [BUILD])
+        self.assertIsNone(self.store.child("builds").read(NEW1))  # its list moved on to NEW2
+        track_build(event("SessionEnd"), {LAUNCHER_ENV: LAUNCHER}, self.store)
+        self.assertEqual(self.listed(NEW2), [])
+        remember_clear(self.store, NEW3, NEW2)  # NEW2 always stays; LAUNCHER holds no build any more
+        self.assertEqual(self.store.child("builds").read(NEW3)["cleared_from"], [NEW2])
+
+    def test_a_list_of_earlier_ids_that_does_not_read_as_one_leaves_only_the_conversations_own_builds(self):
+        for launcher, build in ((LAUNCHER, BUILD), (NEW1, OWN_ID)):
+            track_build(event("SessionStart", build), {LAUNCHER_ENV: launcher}, self.store)
+        cases = {"a list": [LAUNCHER], "ids are not a list": {"cleared_from": 7},
+                 "not a session id": {"cleared_from": ["../x"]}}
+        for name, lineage in cases.items():
+            with self.subTest(name):
+                (Path(self.tmp.name) / "builds" / f"{NEW1}.json").write_text(json.dumps(lineage))
+                self.assertEqual(self.listed(NEW1), [OWN_ID])
 
 
 if __name__ == "__main__":

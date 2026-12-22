@@ -6,7 +6,8 @@ one of them still runs. Claude sends "started" again when the agent wakes up.
 
 A background command the session itself starts is a "shell" record, named by its task id and keeping the transcript
 that will say when it ends. Claude lists it at each turn end while it runs, like an agent; between turns the
-transcript's end notice for its task is what ends it (forget_finished).
+transcript's end notice for its task is what ends it (forget_finished). A /clear gives the session a new id, so
+its shell records are carried to that id's folder (clears.py).
 """
 from __future__ import annotations
 
@@ -28,8 +29,13 @@ def track(payload: dict, agents: StatusStore) -> None:
         action(payload, agents)
 
 
+def _records(folder: StatusStore) -> Dict[str, dict]:
+    """The folder's records that are JSON objects. Fudge writes no other kind, so anything else is passed over."""
+    return {name: record for name, record in folder.records().items() if isinstance(record, dict)}
+
+
 def running_agents(agents: StatusStore) -> List[dict]:
-    rows = [_row(agent_id, record) for agent_id, record in agents.records().items()]
+    rows = [_row(agent_id, record) for agent_id, record in _records(agents).items()]
     return sorted(rows, key=lambda row: row["started"])
 
 
@@ -96,10 +102,15 @@ def forget_finished(*folders: StatusStore) -> None:
             folder.delete(task_id)
 
 
+def own_shells(folder: StatusStore) -> Dict[str, dict]:
+    """The session's own shell records, by task id."""
+    return {task_id: record for task_id, record in _records(folder).items() if record.get("type") == _SHELL}
+
+
 def _shells(folder: StatusStore) -> List[Tuple[str, str]]:
     """(task id, transcript) of each shell record that names a transcript."""
-    return [(task_id, record["transcript"]) for task_id, record in folder.records().items()
-            if record.get("type") == _SHELL and isinstance(record.get("transcript"), str)]
+    return [(task_id, record["transcript"]) for task_id, record in own_shells(folder).items()
+            if isinstance(record.get("transcript"), str)]
 
 
 def _background_task_id(payload: dict) -> Optional[str]:
@@ -125,7 +136,7 @@ def _parked(record: dict, agent_id: str, running: Dict[str, dict]) -> Optional[d
 def _turn_end(payload: dict, agents: StatusStore) -> None:
     if isinstance(payload.get("background_tasks"), list):  # older Claude versions don't send the list
         running = _running_tasks(payload)
-        for agent_id, record in agents.records().items():
+        for agent_id, record in _records(agents).items():
             _save(agents, agent_id, _still_running(record, agent_id, running))
 
 

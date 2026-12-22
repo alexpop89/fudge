@@ -97,7 +97,7 @@ Fudge updates the moment something changes: a session starts waiting on you, fin
 
 The list scrolls under the plan usage, which stays on the bottom rows.
 
-Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`.
+Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`. Claude Code loads the pane when a conversation starts, so after an update an open conversation keeps its pane until you start a new one or type `/reload-plugins`; see [Updates](#updates).
 
 Where Fudge shows is up to its Side setting. Right, the default, is the pane, and Claude Code decides where that sits: beside the chat in its fullscreen layout once the window is at least 110 columns wide, otherwise above the prompt. A plugin can't move it. Bottom puts Fudge's list in the band right above the prompt instead, at any width, in place of its one-line news.
 
@@ -143,9 +143,13 @@ Fudge can keep itself up to date. Turn it on by creating an empty `.auto-update`
 touch ~/.config/fudge/.auto-update
 ```
 
-Every two minutes it then checks GitHub, and when there's something new it fast-forwards the folder and restarts itself. An open panel reconnects and reloads on its own. It never touches a folder that has uncommitted edits or commits you haven't pushed. It's off until you turn it on, because it runs whatever gets pushed to this repository.
+Every two minutes the iTerm2 script and any open `fudge` view then check GitHub, and when there's something new the folder is fast-forwarded and each of them restarts onto the new code: the iTerm2 panel reconnects and reloads on its own, and a `fudge` view comes back in the same pane. It never touches a folder that has uncommitted edits or commits you haven't pushed. It's off until you turn it on, because it runs whatever gets pushed to this repository.
 
-Without it, update with `git pull` in the install folder. Fudge notices the new code and restarts itself within two minutes.
+Without it, update with `git pull` in the install folder. The iTerm2 script and an open `fudge` view notice the new code and restart within two minutes.
+
+Only those two check. The Claude Code pane and the status hook run whatever code the folder holds, so while neither the iTerm2 script nor a `fudge` view is running, nothing updates the folder. If an open `fudge` view never restarts after an update, it started on a Fudge too old to check: quit it and run it again once.
+
+The pane inside Claude Code is a plugin, and Claude Code updates it, not Fudge. If you installed it from GitHub as above, turn on auto-update for the fudge marketplace once, in `/plugin` under **Marketplaces**, and Claude Code fetches its new versions by itself. Claude Code loads the pane when a conversation starts: after an update, a conversation that's already open keeps the pane it started with until you start a new conversation or type `/reload-plugins` in it. What the pane lists is current straight away, because it asks the updated Fudge each time. Claude Code documents no way for Fudge to reload the pane for you.
 
 ## Privacy and what it touches
 
@@ -161,7 +165,7 @@ Everything stays on your Mac.
 
 - Fudge types into a terminal only to rename a session, and only when Claude is idle at an empty prompt, so it never interferes with a question or a half-written message.
 - A `claude -p` run shows under the session that launched it when it runs with `CLAUDE_CODE_SESSION_ATTENDED=0` and was started from that session's own commands. A session tells the runs it launches who it is when it starts, so one started before Fudge did that lists them only after a restart.
-- `claude -p` runs that a hook or another plugin starts aren't listed, and one started as a background command shows twice, once as the command and once as the run. After a `/clear` the session is a new conversation, so the runs it launched before stop showing.
+- `claude -p` runs that a hook or another plugin starts aren't listed, and one started as a background command shows twice, once as the command and once as the run. After a `/clear`, the background commands and runs a session started before it keep showing under it in the Claude Code pane and the `fudge` view until each ends (with Claude Code 2.1.214 or later); the iTerm2 panel keeps only the runs. Subagents started before a `/clear` drop out of the list.
 - Finished is shared by every Fudge panel and survives restarts. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
 - If the panel ever says it can't reach the script, check **Scripts > Manage > Console** in iTerm2 for errors.
 

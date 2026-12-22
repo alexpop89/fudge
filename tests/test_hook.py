@@ -6,11 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from claude_projects.builds import running_builds
 from claude_projects.hook import handle, iterm_session_guid
 from claude_projects.status_store import DIR_ENV, StatusStore
+from tests.support import end_notice, write_transcript
 
 GUID = "793BECAB-36D3-4E13-B4D1-D6846093154C"
 CLAUDE_ID = "38185197-ecb0-41dd-9ec7-1703134e950f"
+NEW_ID = "5c1f0a6e-2b77-4a4b-9d3f-8e2c6b1a7f20"  # the id the same conversation gets at /clear
 BUILD_ID = "9b0d2c51-5f4e-4f55-8a53-0c0e2a7f1d11"
 ITERM_ENV = {"ITERM_SESSION_ID": f"w0t5p0:{GUID}"}
 SCRIPT = Path(__file__).resolve().parent.parent / "record_status.py"
@@ -118,6 +121,36 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(env_file.read_text().splitlines(), ["export KEPT=1", f"export FUDGE_LAUNCHED_BY={CLAUDE_ID}"])
         self.assertEqual(self.store.read(CLAUDE_ID)["status"], "idle")
 
+    def test_a_clear_keeps_the_running_shells_under_the_conversations_new_id(self):
+        env = {"CLAUDE_PID": "4242"}  # no iTerm2 id: any terminal
+        old = str(write_transcript(Path(self.tmp.name) / "projects", CLAUDE_ID, [end_notice("b2")]))
+        new = str(Path(old).with_name(f"{NEW_ID}.jsonl"))
+        first = {"session_id": CLAUDE_ID, "transcript_path": old}
+        handle(dict(first, hook_event_name="SessionStart", source="startup"), env, self.store)
+        for task_id in ("b1", "b2"):
+            bash = {"tool_name": "Bash", "tool_response": {"backgroundTaskId": task_id}}
+            handle(dict(first, hook_event_name="PostToolUse", **bash), env, self.store)
+        handle(dict(first, hook_event_name="SubagentStart", agent_id="a1", agent_type="Explore"), env, self.store)
+        started = self.store.child(CLAUDE_ID).read("b1")["started"]
+        handle(dict(first, hook_event_name="SessionEnd", reason="clear"), env, self.store)
+        handle({"hook_event_name": "SessionStart", "source": "clear", "session_id": NEW_ID, "transcript_path": new}, env, self.store)
+        carried = self.store.child(NEW_ID).records()
+        self.assertEqual(list(carried), ["b1"])  # b2 had ended, and agents are not carried
+        self.assertEqual((carried["b1"]["transcript"], carried["b1"]["started"]), (new, started))
+        self.assertEqual(self.store.child(CLAUDE_ID).records(), {})
+        self.assertEqual(list((Path(self.tmp.name) / "cleared").glob("*")), [])
+
+    def test_a_build_launched_before_a_clear_stays_listed_after_it(self):
+        headless = {"CLAUDE_CODE_SESSION_ATTENDED": "0", "FUDGE_LAUNCHED_BY": CLAUDE_ID}
+        handle({"hook_event_name": "SessionStart", "cwd": "/p/build", "session_id": BUILD_ID}, headless, self.store)
+        env = {"CLAUDE_PID": "4242"}
+        for source, listed in (("resume", []), ("clear", [BUILD_ID])):  # only a /clear's start takes the old id on
+            with self.subTest(source):
+                handle({"hook_event_name": "SessionEnd", "reason": "clear", "session_id": CLAUDE_ID}, env, self.store)
+                handle({"hook_event_name": "SessionStart", "source": source, "session_id": NEW_ID}, env, self.store)
+                rows = running_builds(self.store, NEW_ID, lambda: {BUILD_ID})
+                self.assertEqual([row["id"] for row in rows], listed)
+
     def launcher_files(self):
         """Every record outside builds/, byte for byte: any rewrite of one shows."""
         root = Path(self.tmp.name)
@@ -131,8 +164,8 @@ class HookScriptIntegrationTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = dict(os.environ, **ITERM_ENV, **{DIR_ENV: self.tmp.name})
         self.env.pop("CLAUDE_PROJECT_DIR", None)
-        for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_ENV_FILE", "FUDGE_LAUNCHED_BY"):
-            self.env.pop(name, None)  # run from a session's Bash or a headless claude -p, these would be set and could write a real env file
+        for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_ENV_FILE", "FUDGE_LAUNCHED_BY", "CLAUDE_PID"):
+            self.env.pop(name, None)  # set when run from a session's Bash or a claude -p: a real env file or hand-over
 
     def tearDown(self):
         self.tmp.cleanup()

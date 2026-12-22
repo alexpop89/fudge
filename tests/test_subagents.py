@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from claude_projects.status_store import StatusStore
-from claude_projects.subagents import forget_finished, running_agents, track
+from claude_projects.subagents import forget_finished, own_shells, running_agents, track
 from claude_projects.transcripts import ended_tasks
 from tests.support import SID, end_notice, write_transcript
 
@@ -259,6 +259,14 @@ class RunningAgentsTest(unittest.TestCase):
         row = running_agents(self.agents)[0]
         self.assertEqual((row["type"], row["description"]), ("agent", ""))
         self.assertIsInstance(row["started"], float)
+
+    def test_a_record_that_is_not_an_object_is_passed_over(self):
+        self.agents.write("b1", {"type": "shell", "started": 1.0})
+        (Path(self.tmp.name) / "b2.json").write_text("[1, 2]")
+        self.assertEqual(list(own_shells(self.agents)), ["b1"])
+        self.assertEqual([row["id"] for row in running_agents(self.agents)], ["b1"])
+        track(turn_end(shell_task("b1")), self.agents)  # the hook's own pass over every record
+        self.assertEqual(list(own_shells(self.agents)), ["b1"])
 
 
 if __name__ == "__main__":
