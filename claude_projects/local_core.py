@@ -81,8 +81,9 @@ class LocalCore:
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
     def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:
-        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, never twice. A moved
-        conversation is in iTerm2 when a tab it was moved from is."""
+        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, so not from here too.
+        A moved conversation is in iTerm2 when a tab it was moved from is. Two still come (F-FBC-CR-008) when only a
+        `claude attach` tab shows it: the iTerm2 panel posts for that tab, and no record here says it is in one."""
         ids = [session_id, *self._shown.left_behind(session_id)]
         in_iterm = any((self._store.read(one) or {}).get("in_iterm") is True for one in ids)
         return not (iterm_panel_running and in_iterm)

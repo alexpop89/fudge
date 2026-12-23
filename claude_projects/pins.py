@@ -7,32 +7,48 @@ import os
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from .events import CLOSED
 from .history_index import DirectTranscripts, TranscriptCache
 from .moves import moved_to
 from .transcripts import Conversation, is_session_id
 
-DEFAULT_FILE = Path.home() / ".local" / "state" / "claude-projects" / "pins.json"
 _CLOSED_ORDER = 10_000  # after every open session in the project
 
 
+def default_file(home: Path) -> Path:
+    return home / ".local" / "state" / "claude-projects" / "pins.json"
+
+
+DEFAULT_FILE = default_file(Path.home())
+
+
 class PinStore:
-    """Read from worker threads, changed on the event loop, so the set is swapped whole."""
+    """The file is read at every ask: the hook and every panel write it."""
 
     def __init__(self, path: Path = DEFAULT_FILE):
         self._path = Path(path)
-        self._ids = frozenset(_load(self._path))
 
     def ids(self) -> FrozenSet[str]:
-        return self._ids
+        return frozenset(_load(self._path))
 
     def set(self, session_id: str, pinned: bool) -> None:
-        ids = self._ids | {session_id} if pinned else self._ids - {session_id}
+        ids = self.ids() | {session_id} if pinned else self.ids() - {session_id}
         _save(self._path, ids)
-        self._ids = frozenset(ids)
+
+
+def keep_pin(env: Mapping[str, str], old: str, new: str) -> None:
+    """Pins `new` too when `old` is pinned: a pin follows the link in `old`'s transcript, and Claude Code deletes that
+    after some weeks. env: its HOME says whose pins, and without one none are touched. A failed save costs only this."""
+    if not env.get("HOME"):
+        return
+    pins = PinStore(default_file(Path(env["HOME"])))
+    if old in pins.ids():
+        with suppress(OSError):
+            pins.set(new, True)
 
 
 class FollowingPins:
@@ -86,7 +102,7 @@ def _row(conversation: Conversation, mtime: float, order: int) -> dict:
 def _load(path: Path) -> Set[str]:
     try:
         saved = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return set()
     return {item for item in saved if is_session_id(item)} if isinstance(saved, list) else set()
 

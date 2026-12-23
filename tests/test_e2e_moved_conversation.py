@@ -103,6 +103,21 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         [row] = self.rows()
         return row["conversation"], [agent["id"] for agent in row["agents"]]
 
+    def close_the_parked_tab(self):
+        ending = {"hook_event_name": "SessionEnd", "reason": "prompt_input_exit", "transcript_path": self.old_transcript}
+        self.hook(OLD, self.old, ending, CLAUDE_CODE_SESSION_ATTENDED="1", ITERM_SESSION_ID="w0t0p0:GUID")
+        (self.home / ".claude" / "sessions" / f"{self.old}.json").unlink()
+
+    def test_its_pin_outlives_the_old_transcript_and_unpinning_removes_it_for_good(self):
+        """Claude Code deletes an old transcript after some weeks, and with it the link the old pin followed."""
+        new = self.move_a_pinned_conversation()
+        self.close_the_parked_tab()
+        Path(self.old_transcript).unlink()
+        (self.home / ".claude" / "sessions" / f"{new}.json").unlink()
+        self.assertEqual([(row["conversation"], row["pinned"]) for row in self.rows()], [(NEW, True)])
+        self.fudge("--pin", NEW, "off")
+        self.assertEqual(self.rows(), [])
+
     def test_one_row_with_its_work_and_pin_that_attaches_and_never_resumes(self):
         env_file = self.home / "env.sh"
         self.hook(NEW, self.move_a_pinned_conversation(), CLAUDE_ENV_FILE=str(env_file))
@@ -131,9 +146,7 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         """While parked, and then once that process has ended, as `/background` or closing the tab ends it."""
         self.move_a_pinned_conversation()
         self.assertEqual(self.agents(), (NEW, ["b1", EARLIER]))
-        ending = {"hook_event_name": "SessionEnd", "reason": "prompt_input_exit", "transcript_path": self.old_transcript}
-        self.hook(OLD, self.old, ending, CLAUDE_CODE_SESSION_ATTENDED="1", ITERM_SESSION_ID="w0t0p0:GUID")
-        (self.home / ".claude" / "sessions" / f"{self.old}.json").unlink()
+        self.close_the_parked_tab()
         self.assertEqual(self.agents(), (NEW, ["b1", EARLIER]))
         self.transcript(NEW, end_notice("b1"))
         self.assertEqual(self.agents(), (NEW, [EARLIER]))

@@ -64,6 +64,14 @@ class ClaudeRegistry:
         # records which one a tab shows.
         return {} if is_background(entry) else self.entry_for_job(entry.get("parkedJobId"))
 
+    def left_behind(self, conversation: str) -> List[str]:
+        """parked_on the other way round: the open conversations whose process is parked on this one. From one listing,
+        as asking parked_on about each would read the registry once for every entry in it."""
+        entries = [entry for _, entry in self.live_entries()]
+        jobs = [entry["jobId"] for entry in entries if _attachable(entry) and entry["sessionId"] == conversation]
+        return [entry["sessionId"] for entry in entries
+                if is_conversation(entry) and not is_background(entry) and entry.get("parkedJobId") in jobs]
+
     def live_entries(self) -> List[Tuple[int, dict]]:
         """(pid, entry) for every Claude process still running."""
         return [(pid, entry) for pid, entry in ((pid, self.entry_for_pid(pid)) for pid in self._pids() if self._alive(pid))

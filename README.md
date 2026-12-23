@@ -97,7 +97,7 @@ Fudge updates the moment something changes: a session starts waiting on you, fin
 
 The list scrolls under the plan usage, which stays on the bottom rows.
 
-Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. A conversation you move to Claude Code's background keeps one row, with its live state, its pin and its background work, including what was already running when you moved it. Clicking it goes to the iTerm2 tab that shows it, usually the one you moved it from; with no such tab it runs `claude attach` in a new one, or, without the iTerm2 panel, copies that command. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`. Claude Code loads the pane when a conversation starts, so after an update an open conversation keeps its pane until you start a new one or type `/reload-plugins`; see [Updates](#updates).
+Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. A conversation you move to Claude Code's background keeps one row, with its live state, its pin and its background work, including the background commands and `claude -p` runs already running when you moved it; subagents stop at the move. Clicking it goes to the iTerm2 tab that shows it, which after the left arrow is the one you moved it from; with no such tab it runs `claude attach` in a new one, or, without the iTerm2 panel, copies that command. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`. Claude Code loads the pane when a conversation starts, so after an update an open conversation keeps its pane until you start a new one or type `/reload-plugins`; see [Updates](#updates).
 
 Where Fudge shows is up to its Side setting. Right, the default, is the pane, and Claude Code decides where that sits: beside the chat in its fullscreen layout once the window is at least 110 columns wide, otherwise above the prompt. A plugin can't move it. Bottom puts Fudge's list in the band right above the prompt instead, at any width, in place of its one-line news.
 
@@ -124,7 +124,7 @@ It lists every Claude Code session on your Mac, whatever terminal it runs in, wi
 Outside iTerm2 it can't switch you to a session's tab, rename sessions or colour tabs, so a few things work differently:
 
 - **Finished** clears when you select the session in the panel, because it can't see which tab you're looking at.
-- **Resume** copies the `claude --resume` command for you to paste into a terminal.
+- **Resume** copies the `claude --resume` command (`claude attach` for a conversation in the background) for you to paste into a terminal.
 - **Notifications** for sessions running in iTerm2 come from the iTerm2 panel when that's running, so you never get two.
 
 ## Uninstall

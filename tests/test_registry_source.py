@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.moves import FollowingRegistry
@@ -105,6 +106,13 @@ class FollowingRegistryTest(unittest.TestCase):
         self.assertEqual((self.registry.left_behind(B), self.registry.left_behind(A)), ([A], []))
         self.alive.discard(1)
         self.assertEqual(self.registry.left_behind(B), [])
+
+    def test_finds_them_in_one_listing_of_the_registry(self):
+        # F-FBC-CR-003: asking about each parked tab again read the registry once per entry
+        listing = ClaudeRegistry.live_entries
+        with mock.patch.object(ClaudeRegistry, "live_entries", autospec=True, side_effect=listing) as listed:
+            self.registry.left_behind(B)
+        self.assertEqual(listed.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from typing import Dict, Mapping, Optional
 
 from .builds import remember_clear
 from .moves import beside, moved_at_end
+from .pins import keep_pin
 from .status_store import StatusStore
 from .subagents import forget_finished, own_shells
 from .transcripts import is_session_id
@@ -33,15 +34,16 @@ def hand_over(payload: dict, env: Mapping[str, str], store: StatusStore) -> None
     store.child(_FOLDER).write(pid, {"session_id": old, "shells": own_shells(folder)})
 
 
-def follow_move(payload: dict, store: StatusStore) -> None:
+def follow_move(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     """At the SessionEnd of a conversation moved to the background, files its shells and builds under the id it went
-    on as. That one has started already, so they go straight into its folder."""
+    on as, and pins that id if the old one is pinned. It has started already, so they go straight into its folder."""
     transcript = payload.get("transcript_path")
     if payload.get("hook_event_name") != _END or not isinstance(transcript, str):
         return
     new = moved_at_end(transcript)
     if _follows(new, payload.get("session_id")):
         _hand_on(payload, new, store)
+        keep_pin(env, payload["session_id"], new)
 
 
 def _hand_on(payload: dict, new: str, store: StatusStore) -> None:

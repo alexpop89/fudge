@@ -15,6 +15,7 @@ _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _QUEUE_MARK, _TASK_ID = b'"type":"queue-operation"', re.compile(r"<task-id>([^<]+)</task-id>")
 _LATEST_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle", "continued-in": "continuedInSessionId"}  # the last of each wins
 _USER_MARK, _LATEST_MARKS, _CWD_MARK = '"type":"user"', tuple(f'"type":"{kind}"' for kind in _LATEST_KEYS), '"cwd":'
+_SAID = {"user": _USER_MARK, "assistant": '"type":"assistant"'}  # one of these after a move: the conversation was used again
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")  # how Claude Code turns the folder it was started in into a transcript folder name
 _PROMPT_CHARS, _TITLE_CHARS, UNTITLED = 200, 80, "Untitled conversation"
 _TAIL_BYTES = 1 << 20  # how much of a transcript's end is read: Claude re-writes titles and task end notices there, and the file grows without bound
@@ -28,7 +29,7 @@ class Conversation:
     prompt: str
     named: bool = False  # it has a custom title, from the user or from /rename
     ai_title: str = ""  # the title Claude writes for the terminal tab, set once near the start
-    continued_in: str = ""  # the id it went on as, once moved to Claude Code's background service
+    continued_in: str = ""  # the id it went on as, once moved to Claude Code's background service and not used since
 
 
 def is_session_id(text) -> bool:
@@ -55,7 +56,7 @@ def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, ta
         with open(path, "rb") as handle:
             start, _ = handle.read(head), handle.seek(size - tail)
             end = handle.read()
-    except OSError:
+    except (OSError, ValueError):  # a path the hook was handed may not even be one
         return None
     lines = start.decode("utf-8", "replace").splitlines()[:-1] + end.decode("utf-8", "replace").splitlines()[1:]
     return _Scan.of(lines).conversation(*_named(path))
@@ -66,13 +67,13 @@ def ended_tasks(path, tail: int = _TAIL_BYTES) -> Set[str]:
     Claude writes one when a task finishes, fails or is stopped, also while the session idles with no turn running.
     These are internal lines, so whatever does not read as a notice is skipped and an unreadable file names nothing."""
     try:
-        lines = tail_lines(path, tail)
+        lines = _tail_lines(path, tail)
     except (OSError, ValueError, TypeError):
         return set()
     return {task for task in map(_ended_task, lines) if task}
 
 
-def tail_lines(path, tail: int = _TAIL_BYTES) -> List[bytes]:
+def _tail_lines(path, tail: int = _TAIL_BYTES) -> List[bytes]:
     with open(path, "rb") as handle:
         start = max(0, os.fstat(handle.fileno()).st_size - tail)
         handle.seek(start)
@@ -99,7 +100,7 @@ def user_prompts(path) -> List[str]:
     """Every prompt the user typed, in order (each cut to 200 characters); empty for an unreadable file."""
     try:
         with open(path, encoding="utf-8", errors="replace") as lines:
-            records = [record for record in (_record(line, True) for line in lines) if record]
+            records = [record for record in (_record(line, (_USER_MARK,)) for line in lines) if record]
     except OSError:
         return []
     return [text for text in (_prompt_of(record) for record in records if record.get("type") == "user") if text]
@@ -114,20 +115,24 @@ class _Scan:
         scan = cls()
         for line in lines:
             scan.last = line if _CWD_MARK in line else scan.last
-            record = _record(line, scan.wants_user())
+            record = _record(line, scan.marks())
             if record is not None and not scan.take(record):
                 break
         return scan
 
-    def wants_user(self) -> bool:
-        return not self.prompt
+    def marks(self) -> Tuple[str, ...]:  # a line without one of these isn't worth parsing
+        if self.latest.get("continued-in"):
+            return (*_LATEST_MARKS, *_SAID.values())
+        return _LATEST_MARKS if self.prompt else (*_LATEST_MARKS, _USER_MARK)
 
     def take(self, record: dict) -> bool:
         """False once the file can no longer be a conversation we list."""
-        kind = record.get("type")
+        kind = _text(record.get("type"))
         if kind in _LATEST_KEYS:
             self.latest[kind] = _text(record.get(_LATEST_KEYS[kind])) or self.latest.get(kind, "")
             return True
+        if kind in _SAID:
+            self.latest.pop("continued-in", None)
         return kind != "user" or self._take_user(record)
 
     def _take_user(self, record: dict) -> bool:
@@ -156,21 +161,16 @@ class _Scan:
         return next((path for path in found if _NOT_ALNUM.sub("-", path) == folder and os.path.isdir(path)), self.user["cwd"])
 
 
-def _record(line: str, wants_user: bool) -> Optional[dict]:
-    if not (any(mark in line for mark in _LATEST_MARKS) or (wants_user and _USER_MARK in line)):
-        return None
+def _record(line: str, marks: Tuple[str, ...]) -> Optional[dict]:
     try:
-        record = json.loads(line)
+        record = json.loads(line) if any(mark in line for mark in marks) else None
     except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
 
 
 def _cwd_of(line: str) -> Optional[str]:
-    try:
-        cwd = json.loads(line).get("cwd") if line else None
-    except (ValueError, RecursionError, AttributeError):
-        return None
+    cwd = (_record(line, (_CWD_MARK,)) or {}).get("cwd")
     return cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
 
 

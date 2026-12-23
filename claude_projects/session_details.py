@@ -48,17 +48,20 @@ class DetailsLookup:
         conversation's, and one that has ended is forgotten in both, so no panel shows it again.
         A background conversation's list holds its own work, and from the tab showing it and the open ones it was
         moved on from their shells alone: a move stops subagents and reports no stop (seen on 2.1.356)."""
-        ids = self._filed_under(conversation)
+        ids = self._filed_under(conversation, background)
         keys = [session_id, *(one for one in ids if one != session_id)]
         forget_finished(*map(self._store.child, keys), shown=conversation if len(ids) > 1 else "")
-        elsewhere = background or len(ids) > 1  # only then is any of it missing from the session's own folder
         whole = conversation if background else session_id  # the one folder whose subagents can still be running
-        rows = [row for key in (keys if elsewhere else keys[:1]) for row in _filed(self._store.child(key), key == whole)]
+        # only a background conversation has any of it outside the session's own folder
+        rows = [row for key in (keys if background else keys[:1]) for row in _filed(self._store.child(key), key == whole)]
         return _oldest_first([*rows, *self._builds(ids)])
 
-    def _filed_under(self, conversation: str) -> List[str]:
-        """The ids the conversation's work is filed under: its own, and those of the ones moved on to it."""
-        return [conversation, *self._registry.left_behind(conversation)] if is_session_id(conversation) else []
+    def _filed_under(self, conversation: str, background: bool) -> List[str]:
+        """The ids the conversation's work is filed under: its own, and those of the ones moved on to it, which only a
+        background conversation has."""
+        if not is_session_id(conversation):
+            return []
+        return [conversation, *(self._registry.left_behind(conversation) if background else [])]
 
     def _builds(self, ids: Sequence[str]) -> List[dict]:
         """Builds are filed under the conversation that launched them, so every panel finds them by that id."""

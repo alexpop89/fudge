@@ -3,10 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.history_index import DirectTranscripts
+from claude_projects.history_index import DirectTranscripts, HistoryIndex
+from claude_projects.history_view import HistoryView
+from claude_projects.labels import CwdLabeller, ProjectLabels
 from claude_projects.pins import FollowingPins, PinnedConversations, PinStore, cli_pin
 from claude_projects.transcripts import Conversation
-from tests.support import FakeTranscripts, cli_user, write_transcript
+from tests.support import FakeRegistry, FakeTranscripts, cli_user, write_transcript
 
 A = "11111111-1111-4111-8111-111111111111"
 B = "22222222-2222-4222-8222-222222222222"
@@ -27,6 +29,13 @@ class PinStoreTest(unittest.TestCase):
         store.set(B, True)
         store.set(A, False)
         self.assertEqual(PinStore(self.path).ids(), {B})
+
+    def test_a_change_keeps_the_pins_set_elsewhere_since_the_file_was_first_read(self):
+        # F-FBC-CR-001: the hook pins while a panel is running
+        panel = PinStore(self.path)
+        PinStore(self.path).set(A, True)
+        panel.set(B, True)
+        self.assertEqual((panel.ids(), PinStore(self.path).ids()), ({A, B}, {A, B}))
 
     def test_a_missing_or_corrupt_file_means_no_pins_and_junk_ids_are_dropped(self):
         self.assertEqual(PinStore(self.path).ids(), set())
@@ -66,6 +75,17 @@ class CliPinTest(unittest.TestCase):
         for moves, covered in (({A: B, B: C}, {A, B, C}), ({A: B, B: A}, {A})):
             with self.subTest(moves=moves):
                 self.assertEqual(FollowingPins(self.store, FakeTranscripts(moves)).ids(), covered)
+
+    def test_a_pinned_copy_used_again_after_its_move_shows_as_itself_and_is_listed_as_older(self):
+        # F-FBC-CR-002: the link no longer counts, even while what it was moved to is open
+        projects = Path(self.tmp.name) / "projects"
+        moved = {"type": "continued-in", "sessionId": A, "continuedInSessionId": B}
+        write_transcript(projects, A, [cli_user("p"), moved, cli_user("back in the old one")])
+        write_transcript(projects, B, [cli_user("p")])
+        closed = PinnedConversations(FakePins(A), HistoryIndex(projects), RootOf()).closed(live={B})
+        labeller = CwdLabeller(RootOf(), ProjectLabels("/Users/me"))
+        older = HistoryView(HistoryIndex(projects), FakeRegistry(live={B}), labeller).build()["conversations"]
+        self.assertEqual(([row["id"] for _, row in closed], [row["id"] for row in older]), ([A], [A]))
 
     def test_refuses_a_bad_id_or_switch_without_writing(self):
         self.assertEqual([cli_pin("../x", "on", self.store), cli_pin(A, "yes", self.store)], [1, 1])

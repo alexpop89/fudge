@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.moves import FollowingRegistry
@@ -209,6 +210,15 @@ class MovedConversationTest(unittest.TestCase):
         self.file(OLD, "shell", 2.0)
         for snapshot in (self.TAB, self.ROW):
             self.assertEqual(self.ids(snapshot), ["its-own", "shell"])
+
+    def test_only_a_row_that_shows_a_background_conversation_looks_for_the_tabs_it_left(self):
+        # F-FBC-CR-003: any other row would list the whole registry for nothing
+        self.register(42, sessionId=OLD, kind="interactive", status="idle")
+        with mock.patch.object(FollowingRegistry, "left_behind", return_value=[]) as looked:
+            self.details(self.TAB)
+            self.assertEqual(looked.call_count, 0)
+            self.details(self.ROW)
+        self.assertEqual(looked.call_count, 1)
 
     def test_with_nothing_parked_a_tab_lists_only_what_was_filed_under_it(self):
         self.register(42, sessionId=OLD, kind="interactive", status="idle")
