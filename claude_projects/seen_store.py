@@ -2,7 +2,8 @@
 
 A session is finished, for every panel alike, when it went idle after the last time you saw it. The iTerm2 panel
 marks the conversation in front of you; any panel marks one you click. One small file per conversation, so
-panels writing at once never lose each other's marks.
+panels writing at once never lose each other's marks. Only the conversation's own pane writes `away`, when you go
+elsewhere, and automatic parking of an idle conversation needs it.
 """
 from __future__ import annotations
 
@@ -24,15 +25,27 @@ class SeenStore:
 
     def mark(self, conversation_id: str) -> None:
         if is_session_id(conversation_id):
-            self._store.write(conversation_id, {"at": self._clock()})
+            self._store.write(conversation_id, dict(self._look(conversation_id), at=self._clock()))
 
     def last_seen(self, conversation_id: str) -> float:
         """A conversation seen for the first time counts as seen now, so a new install doesn't flood Finished."""
-        at = (self._store.read(conversation_id) or {}).get("at")
-        if isinstance(at, (int, float)) and not isinstance(at, bool):
+        at = number(self._look(conversation_id).get("at"))
+        if at is not None:
             return at
         self.mark(conversation_id)
         return self._clock()
+
+    def away(self, conversation_id: str) -> Optional[float]:
+        """When its own pane last recorded you elsewhere; None when it never said."""
+        return number(self._look(conversation_id).get("away"))
+
+    def _look(self, conversation_id: str) -> dict:
+        look = self._store.read(conversation_id)
+        return look if isinstance(look, dict) else {}
+
+
+def number(value) -> Optional[float]:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def cli_seen(conversation_id: str, seen: Optional[SeenStore] = None) -> int:

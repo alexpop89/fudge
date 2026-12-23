@@ -5,6 +5,7 @@
 `fudge --history` prints the older conversations the same way, and `fudge --resume <id>` prints the command that resumes a closed conversation. `--focus <id>` and `--open <id>`
 ask the running iTerm2 panel to switch to a session's tab or open a conversation in a new tab,
 `--pin <id> on|off` pins or unpins a conversation, and `--seen <id>` marks one as seen.
+`--park <id> <seconds>` ends the process of one finished, or last looked at, that long ago; it stays listed to resume.
 """
 import sys
 from pathlib import Path
@@ -27,6 +28,9 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--pin"] and len(sys.argv) == 4:
         from claude_projects.pins import cli_pin
         sys.exit(cli_pin(sys.argv[2], sys.argv[3]))
+    elif sys.argv[1:2] == ["--park"] and len(sys.argv) == 4:
+        from claude_projects.parking import cli_park
+        sys.exit(cli_park(sys.argv[2], sys.argv[3]))
     elif sys.argv[1:2] in (["--focus"], ["--open"]) and len(sys.argv) == 3:
         from claude_projects.iterm_bridge import cli_focus, cli_open
         sys.exit((cli_focus if sys.argv[1] == "--focus" else cli_open)(sys.argv[2]))
