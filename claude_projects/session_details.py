@@ -7,7 +7,7 @@ from typing import List, Optional, Sequence, Tuple
 from .builds import running_builds
 from .claude_registry import is_background, panel_status, user_name
 from .events import DONE, IDLE, UNKNOWN
-from .subagents import forget_finished, running_agents
+from .subagents import forget_finished, own_shells, running_agents
 from .transcripts import is_session_id
 
 
@@ -46,14 +46,15 @@ class DetailsLookup:
     def _running(self, session_id: str, conversation: str, background: bool) -> Tuple[dict, ...]:
         """The session's background work. The hook files each shell under the session's key and under its
         conversation's, and one that has ended is forgotten in both, so no panel shows it again.
-        A moved conversation keeps one list: its own work and that of the open ones it was moved on from."""
+        A background conversation's list holds its own work, and from the tab showing it and the open ones it was
+        moved on from their shells alone: a move stops subagents and reports no stop (seen on 2.1.356)."""
         ids = self._filed_under(conversation)
-        own = self._store.child(session_id)
-        others = [self._store.child(one) for one in ids if one != session_id]
-        forget_finished(own, *others, shown=conversation if len(ids) > 1 else "")
+        keys = [session_id, *(one for one in ids if one != session_id)]
+        forget_finished(*map(self._store.child, keys), shown=conversation if len(ids) > 1 else "")
         elsewhere = background or len(ids) > 1  # only then is any of it missing from the session's own folder
-        shells = [row for folder in ([own, *others] if elsewhere else [own]) for row in running_agents(folder)]
-        return _oldest_first([*shells, *self._builds(ids)])
+        whole = conversation if background else session_id  # the one folder whose subagents can still be running
+        rows = [row for key in (keys if elsewhere else keys[:1]) for row in _filed(self._store.child(key), key == whole)]
+        return _oldest_first([*rows, *self._builds(ids)])
 
     def _filed_under(self, conversation: str) -> List[str]:
         """The ids the conversation's work is filed under: its own, and those of the ones moved on to it."""
@@ -74,6 +75,12 @@ def _status(entry: dict, record: dict) -> Tuple[str, Optional[float]]:
     if panel_status(entry):
         return panel_status(entry), _seconds(entry.get("statusUpdatedAt"), scale=1000)
     return record.get("status") or UNKNOWN, _seconds(record.get("updated"))
+
+
+def _filed(folder, agents: bool) -> List[dict]:
+    """The folder's running work, or without `agents` its shells alone."""
+    shells = {} if agents else own_shells(folder)
+    return [row for row in running_agents(folder) if agents or row["id"] in shells]
 
 
 def _oldest_first(rows: Sequence[dict]) -> Tuple[dict, ...]:

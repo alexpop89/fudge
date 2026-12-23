@@ -203,6 +203,13 @@ class MovedConversationTest(unittest.TestCase):
         self.alive.discard(42)
         self.assertEqual((self.ids(self.ROW), self.ids(self.ATTACHED)), (["after"], ["after"]))
 
+    def test_the_move_stops_subagents_unreported_so_only_the_shown_conversations_own_are_listed(self):
+        for folder, agent in (("tab", "in-the-split"), (OLD, "in-the-parked"), (NEW, "its-own")):
+            self.store.child(folder).write(agent, {"type": "general-purpose", "started": 1.0})
+        self.file(OLD, "shell", 2.0)
+        for snapshot in (self.TAB, self.ROW):
+            self.assertEqual(self.ids(snapshot), ["its-own", "shell"])
+
     def test_with_nothing_parked_a_tab_lists_only_what_was_filed_under_it(self):
         self.register(42, sessionId=OLD, kind="interactive", status="idle")
         self.file(OLD, "carried-over-a-clear", 1.0)
