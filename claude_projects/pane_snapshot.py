@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .claude_registry import ClaudeRegistry, pid_alive
+from .events import DONE, IDLE
 from .history_index import Found
 from .desktop import iterm_panel_running
 from .local_core import UNKNOWN_CONVERSATION, LocalCore, LocalPaths
@@ -60,11 +61,24 @@ class _PinnedOnly:
 def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive,
                    reader: Callable = read_conversation_fast) -> dict:
     registry, transcripts, pins = ClaudeRegistry(paths.registry, alive), DirectTranscripts(paths.projects, reader), PinStore(paths.pins)
-    resolver, seen = ProjectResolver(), SeenStore(paths.seen)
+    resolver, seen, parked = ProjectResolver(), SeenStore(paths.seen), ParkStore(paths.parked)
     pinned = PinnedConversations(pins, _PinnedOnly(pins, transcripts), resolver)
-    closed = ParkedConversations(pinned, ParkStore(paths.parked, seen), resolver)
+    closed = ParkedConversations(pinned, parked, resolver)
     builder = ViewBuilder(DetailsLookup(StatusStore(paths.status), registry, seen), resolver, closed, home=paths.home)
-    return dict(builder.build(RegistrySessionSource(registry, transcripts).snapshots()), usage=UsageReader(paths.usage)())
+    snapshots = RegistrySessionSource(registry, transcripts).snapshots()
+    parked.forget_reopened(snapshots)  # the very list the rows come from: a record ends when an open row replaces it
+    view = _with_last_look(builder.build(snapshots), seen)
+    # can_park: an install folder older than `--park` sends none, so the pane offers no Park there
+    return dict(view, usage=UsageReader(paths.usage)(), can_park=True)
+
+
+def _with_last_look(view: dict, seen: SeenStore) -> dict:
+    """Adds `seen`, your last look, to each row that is idle, done or parked. Others go without: asking for a look
+    that was never recorded records one."""
+    for row in (row for project in view["projects"] for row in project["sessions"]):
+        if row["status"] in (IDLE, DONE) or row.get("parked"):
+            row["seen"] = seen.last_seen(row["conversation"])
+    return view
 
 
 def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive):

@@ -1,4 +1,4 @@
-"""Parked conversations: Fudge ended their process, and they stay in Finished until opened or marked seen."""
+"""Parked conversations: Fudge ended their process, and they stay listed until the conversation is opened again."""
 from __future__ import annotations
 
 import math
@@ -16,25 +16,30 @@ DEFAULT_DIR = default_dir(os.environ).parent / "parked"
 
 
 class ParkStore:
-    """One small record per parked conversation. seen: last_seen(conversation_id) -> epoch seconds."""
+    """One small record per parked conversation."""
 
-    def __init__(self, directory: Path, seen):
-        self._store, self._seen = StatusStore(directory), seen
+    def __init__(self, directory: Path):
+        self._store = StatusStore(directory)
 
-    def mark(self, conversation_id: str, details: Details) -> None:
-        record = {"since": details.since, "name": details.name, "project_dir": details.project_dir}
+    def mark(self, conversation_id: str, details: Details, pid: int) -> None:
+        record = {"since": details.since, "name": details.name, "project_dir": details.project_dir, "pid": pid}
         self._store.write(conversation_id, record)
 
-    def unseen(self) -> Dict[str, dict]:
-        """The records still to be seen, by conversation. A seen or malformed one is deleted."""
+    def all(self) -> Dict[str, dict]:
+        """Every well-formed record, by conversation. A malformed one is deleted."""
         records = {name: record for name, record in self._store.records().items() if is_session_id(name)}
-        unseen = {name: record for name, record in records.items() if self._is_unseen(name, record)}
-        for name in records.keys() - unseen.keys():
+        good = {name: record for name, record in records.items() if _well_formed(record)}
+        for name in records.keys() - good.keys():
             self._store.delete(name)
-        return unseen
+        return good
 
-    def _is_unseen(self, conversation_id: str, record) -> bool:
-        return _well_formed(record) and self._seen.last_seen(conversation_id) < record["since"]
+    def forget_reopened(self, snapshots) -> None:
+        """Deletes the record of each conversation that one of these open sessions (session_id, pid) has again,
+        in a process other than the one Fudge asked to close."""
+        records = self.all()
+        for snapshot in snapshots:
+            if snapshot.session_id in records and records[snapshot.session_id]["pid"] != snapshot.pid:
+                self._store.delete(snapshot.session_id)
 
 
 class ParkedConversations:
@@ -49,7 +54,7 @@ class ParkedConversations:
 
     def closed(self, live: Set[str]) -> List[Tuple[str, dict]]:
         """(project root, row) for each parked conversation, newest first, then each pinned one that isn't open."""
-        records = self._parked.unseen()
+        records = self._parked.all()
         shown = sorted(records.keys() - live, key=lambda name: -records[name]["since"])
         rows = [self._row(order, name, records[name]) for order, name in enumerate(shown)]
         return rows + self._pinned.closed(set(live) | set(shown))
@@ -64,5 +69,8 @@ class ParkedConversations:
 def _well_formed(record) -> bool:
     if not isinstance(record, dict) or not all(isinstance(record.get(key), str) for key in ("name", "project_dir")):
         return False
-    since = record.get("since")  # json reads Infinity too, which is no time
+    since, pid = record.get("since"), record.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return False
+    # json reads Infinity too, which is no time
     return isinstance(since, (int, float)) and not isinstance(since, bool) and since < math.inf

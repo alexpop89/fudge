@@ -16,6 +16,8 @@ from tests.support import cli_user, write_transcript
 LIVE = "11111111-1111-4111-8111-111111111111"
 PINNED = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
+ENDED_PID = 999  # no registry file and never alive: the process Fudge asked to close
+HEADLESS_PID = 4343
 
 
 class BuildSnapshotTest(unittest.TestCase):
@@ -39,9 +41,20 @@ class BuildSnapshotTest(unittest.TestCase):
 
     def test_open_sessions_and_pinned_conversations_with_their_titles(self):
         snapshot = build_snapshot(self.paths, alive=lambda pid: pid == 4242)
-        rows = [(s["name"], s["status"]) for p in snapshot["projects"] for s in p["sessions"]]
-        self.assertEqual(rows, [("Fix login", "idle"), ("Old checkout bug", "closed")])
+        rows = [(s["name"], s["status"], "seen" in s) for p in snapshot["projects"] for s in p["sessions"]]
+        self.assertEqual(rows, [("Fix login", "idle", True), ("Old checkout bug", "closed", False)])
         self.assertIn("usage", snapshot)
+        self.assertIs(snapshot["can_park"], True)
+
+    def test_a_finished_row_carries_your_last_look_and_a_busy_one_does_not(self):
+        SeenStore(self.paths.seen, clock=lambda: 100.0).mark(LIVE)
+        entry = self.paths.registry / "4242.json"
+        for registry_status, expected in (("idle", ("done", 100.0)), ("busy", ("working", None))):
+            with self.subTest(registry_status=registry_status):
+                changed = {"status": registry_status, "statusUpdatedAt": 200_000}
+                entry.write_text(json.dumps(dict(json.loads(entry.read_text()), **changed)))
+                row = build_snapshot(self.paths, alive=lambda pid: pid == 4242)["projects"][0]["sessions"][0]
+                self.assertEqual((row["status"], row.get("seen")), expected)
 
     def test_reads_only_the_transcripts_it_needs(self):
         read = []
@@ -53,13 +66,13 @@ class ParkedRowsTest(BuildSnapshotTest):
     def seen_at(self, conversation_id, at):
         SeenStore(self.paths.seen, clock=lambda: at).mark(conversation_id)
 
-    def park(self, conversation_id, name, since):
+    def park(self, conversation_id, name, since, pid=ENDED_PID):
         self.seen_at(conversation_id, 100.0)
         details = Details(name, "done", str(Path(self.tmp.name) / "webapp"), since)
-        ParkStore(self.paths.parked, SeenStore(self.paths.seen)).mark(conversation_id, details)
+        ParkStore(self.paths.parked).mark(conversation_id, details, pid)
 
     def rows(self):
-        snapshot = build_snapshot(self.paths, alive=lambda pid: pid == 4242)
+        snapshot = build_snapshot(self.paths, alive=lambda pid: pid in (4242, HEADLESS_PID))
         return [row for project in snapshot["projects"] for row in project["sessions"]]
 
     def test_parked_conversations_stay_under_their_project_newest_first_and_once_when_pinned(self):
@@ -68,24 +81,43 @@ class ParkedRowsTest(BuildSnapshotTest):
         rows = self.rows()
         self.assertEqual([(row["id"], row["pinned"]) for row in rows[1:]], [(OTHER, False), (PINNED, True)])
         self.assertEqual(rows[1], {"id": OTHER, "conversation": OTHER, "name": "Unrelated", "status": "closed", "parked": True,
-                                   "pinned": False, "since": 300.5, "updated": 300, "shortcut": "", "order": 10_000, "agents": []})
+                                   "pinned": False, "since": 300.5, "updated": 300, "shortcut": "", "order": 10_000, "agents": [],
+                                   "seen": 100.0})
 
-    def test_a_parked_conversation_seen_after_it_finished_is_gone_with_its_record(self):
+    def test_a_parked_conversation_seen_after_it_finished_stays_listed_with_its_record(self):
         self.park(OTHER, "Unrelated", 200.0)
         self.seen_at(OTHER, 250.0)
-        self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
-        self.assertEqual(list(self.paths.parked.iterdir()), [])
+        rows = self.rows()
+        self.assertEqual([(row["id"], row.get("parked")) for row in rows], [(LIVE, None), (OTHER, True), (PINNED, None)])
+        self.assertEqual((rows[1]["since"], rows[1]["seen"]), (200.0, 250.0))  # looked at since it finished
+        self.assertEqual([path.stem for path in self.paths.parked.iterdir()], [OTHER])
 
-    def test_a_parked_record_never_hides_or_doubles_a_conversation_that_is_open(self):
+    def test_a_parked_conversation_opened_again_in_another_process_loses_its_record_for_good(self):
         self.park(LIVE, "Fix login", 200.0)
+        self.assertEqual([(row["id"], row["status"]) for row in self.rows()], [(LIVE, "idle"), (PINNED, "closed")])
+        self.assertEqual(list(self.paths.parked.iterdir()), [])
+        (self.paths.registry / "4242.json").unlink()  # that process ends too
+        self.assertEqual([row["id"] for row in self.rows()], [PINNED])
+
+    def test_a_parked_record_stays_while_the_process_asked_to_close_is_still_open(self):
+        self.park(LIVE, "Fix login", 200.0, pid=4242)
         self.assertEqual([(row["id"], row["status"]) for row in self.rows()], [(LIVE, "idle"), (PINNED, "closed")])
         self.assertEqual([path.stem for path in self.paths.parked.iterdir()], [LIVE])
 
+    def test_a_headless_run_on_a_parked_conversation_does_not_end_its_record(self):
+        self.park(OTHER, "Unrelated", 200.0)
+        headless = {"pid": HEADLESS_PID, "sessionId": OTHER, "kind": "interactive", "entrypoint": "sdk-cli"}
+        (self.paths.registry / f"{HEADLESS_PID}.json").write_text(json.dumps(headless))
+        self.assertEqual([row["id"] for row in self.rows()], [LIVE, OTHER, PINNED])
+        self.assertEqual([path.stem for path in self.paths.parked.iterdir()], [OTHER])
+
     def test_a_malformed_parked_record_is_deleted_and_shows_no_row(self):
         self.seen_at(OTHER, 0.0)  # so only its shape can keep a record out
-        good = {"since": 200.0, "name": "Unrelated", "project_dir": "/p"}
-        malformed = [{"name": "Unrelated", "project_dir": "/p"}, dict(good, since="200"), dict(good, since=True),
-                     dict(good, since=float("inf")), dict(good, name=5), dict(good, project_dir=None), [good]]
+        bare = {"since": 200.0, "name": "Unrelated", "project_dir": "/p"}
+        good = dict(bare, pid=ENDED_PID)
+        malformed = [{"name": "Unrelated", "project_dir": "/p", "pid": ENDED_PID}, dict(good, since="200"),
+                     dict(good, since=True), dict(good, since=float("inf")), dict(good, name=5),
+                     dict(good, project_dir=None), [good], bare, dict(good, pid="999"), dict(good, pid=True)]
         record = self.paths.parked / f"{OTHER}.json"
         self.paths.parked.mkdir()
         for saved in malformed:
