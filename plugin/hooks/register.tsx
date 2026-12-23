@@ -4,6 +4,7 @@ import { showSettings } from './actions'
 import { band } from './band'
 import { isActive, noticeFocus } from './front'
 import { pane } from './pane'
+import { autoPark } from './park'
 import { keepPlace, noticeFront } from './handoff'
 import { refreshOlder } from './history'
 import { PANE } from './ids'
@@ -62,9 +63,13 @@ async function focusMoved($: EngineInterface, data: any): Promise<object> {
   return {}
 }
 
+// F-PARK-001: automatic parking never delays a session start, a check or a file change; one in flight per Fudge.
+// So it is asked here alone, after the check: no hook waits on this timer.
 async function tick($: EngineInterface): Promise<void> {
   await yieldToOtherSplits($)
-  if (await isActive($)) await check($, 0)
+  if (!(await isActive($))) return
+  await check($, 0)
+  await autoPark($)
 }
 
 // The band scrolls Fudge's list only while the list is in it; its one-line news is the engine's to scroll.
