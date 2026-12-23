@@ -24,6 +24,21 @@ function cache(statusOfB: string, itermPanel = true, agentsOfB: object[] = []) {
   })
 }
 
+// A conversation Fudge parked, as `fudge --json` lists it: closed, finished `ago` seconds back, last looked at
+// `lookedAgo` back.
+function parked(id: string, name: string, ago: number, lookedAgo: number) {
+  const since = NOW_MS / 1000 - ago
+  return { ...session(id, name, 'closed'), parked: true, since, seen: NOW_MS / 1000 - lookedAgo, updated: since }
+}
+
+// What a Fudge that can park lists, with these sessions under one project.
+function parkable(sessions: object[]) {
+  return JSON.stringify({ at: NOW_MS / 1000, iterm_panel: true, can_park: true, projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions }], usage: null })
+}
+
+// `p` finished after your last look, so it is still in Finished; you have looked at `q` since it finished.
+const PARKED = parkable([parked('p', 'draft release notes', 7200, 9000), parked('q', 'tidy error logs', 7200, 600)])
+
 const setting = (field: string, label: string, value: number) =>
   ({ key: `fudge.${field}`, label, description: `What ${label} does`, kind: 'number', value, provider: { plugin: 'fudge', tier: 'user' }, isLocked: false })
 const CONFIG_ROWS = [
@@ -35,7 +50,7 @@ const CONFIG_ROWS = [
 ]
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
+type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; open?: Ran; resume?: Ran; copy?: Ran | Error; park?: Ran | (() => Promise<Ran>); closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
 
 // The engine beneath the plugin: a clock that moves when the test says, and files kept in memory.
 function engine(on: any, read: string, record: Record_ = {}) {
@@ -83,8 +98,13 @@ function engine(on: any, read: string, record: Record_ = {}) {
     const terminal = asked.includes('"list-panes"') ? record.tmux : asked.includes('"cli","list"') ? record.wezterm : undefined
     if (terminal !== undefined) return { value: { exitCode: 0, stdout: terminal, stderr: '' } }
     if (asked.includes('"--json"') && record.json) return { value: { exitCode: 0, stdout: record.json, stderr: '' } }
-    if (asked.includes('"--focus"') && record.focus instanceof Error) throw record.focus // a timeout or a failed start rejects the run
-    if (asked.includes('"--focus"') && record.focus) return { value: record.focus }
+    // What the test says a command answers. An Error rejects the run, as a timeout or a failed start does; a
+    // function answers when it chooses.
+    const answers = { '"--focus"': record.focus, '"--open"': record.open, '"--resume"': record.resume, '/pbcopy"': record.copy, '"--park"': record.park }
+    const answer = Object.entries(answers).find(([flag]) => asked.includes(flag))?.[1]
+    if (answer instanceof Error) throw answer
+    if (typeof answer === 'function') return answer().then(value => ({ value }))
+    if (answer) return { value: answer }
     return { value: asked.includes('"--history"') && record.history ? record.history : { exitCode: 0, stdout: '', stderr: '' } }
   })
   return mock.clock(on, { now: NOW_MS })
@@ -173,6 +193,94 @@ test('clicking a finished session marks it seen even when the switch times out',
   await ui.unmount()
 })
 
+test('a parked conversation stays in Finished until you look at it, and reads parked wherever it is listed', async ($, on) => {
+  engine(on, PARKED)
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  const line = async (key: string) => (await ui.find({ type: 'Box', key }))?.text
+
+  expect(await line('Finished:p')).toContain('parked')
+  expect(await ui.find({ type: 'Button', key: 'seen:p' })).toBeTruthy()
+  expect(await line('Finished:q')).toBeUndefined()
+  expect(await line('p')).toContain('parked')
+  expect(await line('q')).toContain('parked')
+  await ui.unmount()
+})
+
+// The runs that open a conversation or mark it seen, in order.
+const acted = (runs: string[]) => runs.flatMap(run => run.match(/"--(open|resume|focus|seen)","\w+"/g) ?? [])
+const answered = (exitCode: number, stdout = '', stderr = ''): Ran => ({ exitCode, stdout, stderr })
+const RESUME = 'cd ~/code/webapp && claude --resume p'
+
+test('clicking a parked conversation, in Finished or under its project, opens it and then marks it seen', async ($, on) => {
+  const runs: string[] = []
+  engine(on, PARKED, { runs })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'Finished:open:p' })
+  await ui.press({ key: 'resume:p' })
+  expect(acted(runs)).toEqual(['"--open","p"', '"--seen","p"', '"--open","p"', '"--seen","p"'])
+  await ui.unmount()
+})
+
+test('with no iTerm2 panel to open it in, a parked conversation is marked seen once its resume command is copied', async ($, on) => {
+  const runs: string[] = [], toasts: string[] = []
+  engine(on, PARKED, { runs, toasts, open: answered(2), resume: answered(0, `${RESUME}\n`) })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'resume:p' })
+  expect(acted(runs)).toEqual(['"--open","p"', '"--resume","p"', '"--seen","p"'])
+  expect(runs.some(run => run.includes('pbcopy') && run.includes(RESUME))).toBe(true)
+  expect(toasts).toEqual([`Copied, paste it into a terminal: ${RESUME}`])
+  await ui.unmount()
+})
+
+const TYPE_IT = `Run this in a terminal: ${RESUME}`
+for (const [why, answers, told] of [
+  ['it can\'t be opened', { open: answered(1, '', 'Its folder is gone.') }, 'Its folder is gone.'],
+  ['there is no resume command', { open: answered(2), resume: answered(1, '', 'It is already open.') }, 'It is already open.'],
+  ['copying the command fails', { open: answered(2), resume: answered(0, RESUME), copy: answered(1) }, TYPE_IT],
+  ['there is nothing to copy it with', { open: answered(2), resume: answered(0, RESUME), copy: new Error('no pbcopy') }, TYPE_IT],
+] as const) {
+  test(`a parked conversation is not marked seen when ${why}`, async ($, on) => {
+    const runs: string[] = [], toasts: string[] = []
+    engine(on, PARKED, { runs, toasts, ...answers })
+    await start($)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'Finished:open:p' })
+    expect(acted(runs)).not.toContain('"--seen","p"')
+    expect(toasts).toEqual([told])
+    await ui.unmount()
+  })
+}
+
+test('the pin on a parked row is that conversation\'s own, so pressing an unpinned one pins it', async ($, on) => {
+  const runs: string[] = []
+  engine(on, PARKED, { runs })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'pin:p' })
+  expect(runs.some(run => run.includes('"--pin","p","on"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the line above the prompt keeps a parked conversation that is still in Finished, and opens it from there', async ($, on) => {
+  const runs: string[] = []
+  engine(on, PARKED, { runs })
+  await start($)
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Button', key: 'band:p' }))?.text).toContain('finished')
+  expect(await ui.find({ type: 'Button', key: 'band:q' })).toBeUndefined()
+  await ui.press({ key: 'band:p' })
+  expect(acted(runs)).toEqual(['"--open","p"', '"--seen","p"'])
+  await ui.unmount()
+})
+
 test('clicking a project folds its sessions away and back', async ($, on) => {
   engine(on, cache('working'))
   await start($)
@@ -195,6 +303,89 @@ test('the pin at the end of a row pins an unpinned conversation and unpins a pin
   await ui.press({ key: 'pin:c' })
   expect(runs.some(run => run.includes('"--pin","b","on"'))).toBe(true)
   expect(runs.some(run => run.includes('"--pin","c","off"'))).toBe(true)
+  await ui.unmount()
+})
+
+// One of each kind of row a Fudge that can park lists. The idle one's row and conversation ids differ, which shows
+// which of the two Park sends, and the first two names are long enough to be clipped.
+const LONG = 'migrate the billing tables to the new schema'
+const WORK = [{ id: 'b1', type: 'shell', description: 'npm test', started: NOW_MS / 1000 - 90, parked: false }]
+const ROWS = [
+  session('d', LONG, 'done'),
+  { ...session('i', LONG, 'idle'), conversation: 'talk-i' },
+  session('bd', 'finished, tests running', 'done', WORK),
+  session('bi', 'idle, tests running', 'idle', WORK),
+  session('w', 'working one', 'working'),
+  session('n', 'waiting one', 'waiting'),
+  parked('p', 'draft release notes', 7200, 9000),
+  parked('q', 'tidy error logs', 7200, 600),
+]
+
+test('a finished row and an idle one offer Park, which asks Fudge to end that conversation now and says so', async ($, on) => {
+  const runs: string[] = [], toasts: string[] = []
+  engine(on, parkable(ROWS), { runs, toasts })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  const before = runs.length
+
+  await ui.press({ key: 'park:d' })
+  await ui.press({ key: 'park:i' })
+  expect(runs.slice(before).flatMap(run => run.match(/"--park","[\w-]+","\d+"/g) ?? [])).toEqual(['"--park","d","0"', '"--park","talk-i","0"'])
+  expect(runs.length - before).toBe(2) // no refresh: the process stays listed until it has gone
+  const asked = 'Asked that conversation to close. It shows as parked once it has.'
+  expect(toasts).toEqual([asked, asked])
+  await ui.unmount()
+})
+
+test('a Park that is refused shows the reason Fudge gives', async ($, on) => {
+  const toasts: string[] = []
+  const refusals = [answered(1, '', 'That conversation has something scheduled.\n'), answered(2, '', 'Another park is running.\n')]
+  engine(on, parkable(ROWS), { toasts, park: async () => refusals.shift()! })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'park:d' })
+  await ui.press({ key: 'park:i' })
+  expect(toasts).toEqual(['That conversation has something scheduled.', 'Another park is running.'])
+  await ui.unmount()
+})
+
+test('Park says so when the fudge command is not installed', async ($, on) => {
+  const toasts: string[] = []
+  // One handler to an event, so engine()'s "every file exists" is swapped out as it registers.
+  const without = (...args: any[]) => (on as any)(...(args[0] === 'fs.exists' ? ['fs.exists', () => ({ value: false })] : args))
+  engine(without, parkable(ROWS), { toasts })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'park:d' })
+  expect(toasts).toEqual(['Fudge isn\'t installed.'])
+  await ui.unmount()
+})
+
+for (const [which, list, offered] of [
+  ['a finished row and an idle one alone', parkable(ROWS), ['park:d', 'park:i']],
+  ['no row of a list an older fudge built', JSON.stringify({ ...JSON.parse(parkable(ROWS)), can_park: undefined }), []],
+] as const) {
+  test(`Park is on ${which}`, async ($, on) => {
+    engine(on, list)
+    await start($)
+    const ui = await $.ui.mount(PANE)
+
+    expect((await ui.findAll({ type: 'Button', text: /^Park$/ })).map(button => button.key)).toEqual(offered)
+    await ui.unmount()
+  })
+}
+
+test('a name is clipped shorter only on the row that carries Park, so that row stays one line', async ($, on) => {
+  engine(on, parkable(ROWS))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  const shown = async (key: string) => (await ui.find({ type: 'Button', key }))?.text
+
+  expect(await shown('Finished:open:d')).toContain('migrate the billing …')
+  expect(await shown('open:i')).toContain('migrate the billing …')
+  expect(await shown('open:d')).toContain('migrate the billing tables to…')
   await ui.unmount()
 })
 

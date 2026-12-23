@@ -18,9 +18,17 @@ export async function fudgePath($: $, home: string): Promise<string | null> {
   return null
 }
 
-export async function copyResume($: $, id: string): Promise<void> {
+// True when the resume command is on the clipboard.
+export async function copyResume($: $, id: string): Promise<boolean> {
   const ran = await runFudge($, ['--resume', id])
-  if (ran === null || ran.exitCode !== 0) return void $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
-  await $.process.run(['/usr/bin/pbcopy'], { stdin: ran.stdout.trim() })
-  $.ui.toast(`Copied, paste it into a terminal: ${ran.stdout.trim()}`)
+  if (ran?.exitCode === 0) return offer($, ran.stdout.trim())
+  $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+  return false
+}
+
+// Shows the command, copied where it can be: pbcopy is macOS's, so elsewhere it is shown to be typed.
+async function offer($: $, command: string): Promise<boolean> {
+  const copied = await $.process.run(['/usr/bin/pbcopy'], { stdin: command }).then(ran => ran.exitCode === 0, () => false)
+  $.ui.toast(copied ? `Copied, paste it into a terminal: ${command}` : `Run this in a terminal: ${command}`)
+  return copied
 }

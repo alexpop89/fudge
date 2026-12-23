@@ -8,6 +8,8 @@ export type Session = {
   pinned: boolean
   conversation?: string
   updated?: number
+  parked?: boolean // Fudge ended its process: a `closed` row, listed until it is opened again (not Agent.parked)
+  seen?: number // your last look, in epoch seconds: on idle, done and parked rows
   agents: Agent[]
 }
 
@@ -20,6 +22,7 @@ export type Snapshot = {
   projects: Project[]
   usage: { as_of: number; limits: Limit[] } | null
   iterm_panel?: boolean // whether iTerm2's own Fudge panel is running
+  can_park?: boolean // whether the installed fudge takes `--park`; an older one sends nothing
 }
 
 // A conversation that isn't open or pinned, as `fudge --history` lists it; `updated` is its transcript's last write.
