@@ -71,7 +71,16 @@ def _update_status(store: StatusStore, guid: str, record) -> None:
 def _record(payload: dict, env: Mapping[str, str], status: str) -> dict:
     project_dir = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd", "")
     return {"status": status, "project_dir": project_dir, "claude_session_id": payload.get("session_id", ""),
-            "in_iterm": iterm_session_guid(env) is not None}
+            "in_iterm": iterm_session_guid(env) is not None, **_scheduled(payload)}
+
+
+def _scheduled(payload: dict) -> dict:
+    """Whether a finished turn left anything scheduled, which only a Stop that lists its scheduled jobs can say.
+    A record without the field means nobody knows, so parking must refuse it: never fill it in by default."""
+    crons = payload.get("session_crons")
+    if payload.get("hook_event_name") != "Stop" or not isinstance(crons, list):
+        return {}
+    return {"scheduled": bool(crons)}
 
 
 def main() -> None:

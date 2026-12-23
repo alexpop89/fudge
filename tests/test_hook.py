@@ -151,6 +151,30 @@ class HandleTest(unittest.TestCase):
                 rows = running_builds(self.store, NEW_ID, lambda: {BUILD_ID})
                 self.assertEqual([row["id"] for row in rows], listed)
 
+    def test_a_stop_says_whether_anything_is_scheduled(self):
+        for crons, scheduled in (([], False), ([{"id": "cron-1"}], True)):
+            with self.subTest(scheduled=scheduled):
+                record = self.record_after({"hook_event_name": "Stop", "session_crons": crons})
+                self.assertIs(record["scheduled"], scheduled)
+
+    def test_only_a_stop_that_lists_its_scheduled_jobs_records_whether_there_are_any(self):
+        stop = {"hook_event_name": "Stop", "session_crons": []}
+        events = [{"hook_event_name": name} for name in ("UserPromptSubmit", "PostToolUse", "StopFailure")]
+        events += [{"hook_event_name": "SessionStart", "source": source} for source in ("resume", "clear")]
+        silent = [dict(event, session_crons=[]) for event in events]  # a list on any other event says nothing
+        silent += [{"hook_event_name": "Stop"}, {"hook_event_name": "Stop", "session_crons": {}}]
+        for payload in silent:
+            with self.subTest(payload=payload):
+                self.assertNotIn("scheduled", self.record_after(stop, payload))
+        for payload in ({"hook_event_name": "SubagentStop"}, {"hook_event_name": "SessionStart", "source": "compact"}):
+            with self.subTest(payload=payload):
+                self.assertIs(self.record_after(stop, payload)["scheduled"], False)
+
+    def record_after(self, *payloads):
+        for payload in payloads:
+            handle(dict(payload, session_id=CLAUDE_ID), {}, self.store)
+        return self.store.read(CLAUDE_ID)
+
     def launcher_files(self):
         """Every record outside builds/, byte for byte: any rewrite of one shows."""
         root = Path(self.tmp.name)
