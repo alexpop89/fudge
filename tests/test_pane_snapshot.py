@@ -159,6 +159,35 @@ class PrintHistoryTest(BuildSnapshotTest):
         self.assertEqual(json.loads(path.read_text())["conversations"], printed["conversations"])
 
 
+class MovedConversationTest(unittest.TestCase):
+    """PINNED was open in a terminal, then moved to the background as NEW; its process stays in its tab, idle."""
+
+    setUp, tearDown = BuildSnapshotTest.setUp, BuildSnapshotTest.tearDown
+
+    def move(self):
+        moved = {"type": "continued-in", "sessionId": PINNED, "continuedInSessionId": OTHER}
+        write_transcript(self.paths.projects, PINNED, [cli_user("p", cwd=self.tmp.name), moved])
+        (self.paths.registry / "4243.json").write_text(json.dumps({"sessionId": PINNED, "cwd": self.tmp.name,
+                                                                   "kind": "interactive", "status": "idle",
+                                                                   "parkedJobId": "33333333"}))
+        (self.paths.registry / "4244.json").write_text(json.dumps({"sessionId": OTHER, "cwd": self.tmp.name, "jobId": "33333333",
+                                                                   "kind": "bg", "entrypoint": "cli", "status": "busy"}))
+
+    def rows(self, *alive):
+        snapshot = build_snapshot(self.paths, alive=lambda pid: pid in alive)
+        return sorted((s["conversation"], s["status"], s["pinned"]) for p in snapshot["projects"] for s in p["sessions"])
+
+    def test_while_it_runs_the_command_for_it_attaches_and_never_resumes(self):
+        self.move()
+        command = resume_command(OTHER, self.paths, alive=lambda pid: True)
+        self.assertEqual(command, ("command claude attach 33333333", ""))
+
+    def test_one_pinned_row_for_it_with_its_live_state_and_one_closed_once_it_is_gone(self):
+        self.move()
+        self.assertEqual(self.rows(4243, 4244), [(OTHER, "working", True)])
+        self.assertEqual(self.rows(), [(OTHER, "closed", True)])
+
+
 class WriteCacheTest(unittest.TestCase):
     def test_stamps_the_time_and_replaces_the_file_whole(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -45,6 +45,12 @@ class HistoryViewTest(unittest.TestCase):
         payload = view([(convo("a"), 1.0), (convo("b"), 2.0)], live={"a"})
         self.assertEqual(([row["id"] for row in payload["conversations"]], payload["total"]), (["b"], 1))
 
+    def test_the_copy_a_move_left_behind_is_left_out_while_what_it_went_on_as_is_open(self):
+        old = Conversation("old", f"{HOME}/p/pawpy", "t", "p", continued_in="new")
+        entries = [(old, 1.0), (convo("new"), 2.0)]
+        self.assertEqual(view(entries, live={"new"})["total"], 0)
+        self.assertEqual([row["id"] for row in view(entries)["conversations"]], ["new", "old"])
+
     def test_capped_at_the_limit_but_total_is_the_full_count(self):
         entries = [(convo(f"c{n}"), float(n)) for n in range(LIMIT + 5)]
         payload = view(entries)

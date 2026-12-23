@@ -70,7 +70,7 @@ def build_routes(services: Services, assets: Dict[str, Asset]) -> Routes:
             return {"ok": False, "error": str(refusal)}
 
     async def history() -> dict:
-        return unpinned(await asyncio.to_thread(services.history.build), services.pins.ids())
+        return await asyncio.to_thread(lambda: unpinned(services.history.build(), services.pins.ids()))
 
     async def pin(session_id: str, pinned: bool) -> None:
         services.pins.set(session_id, pinned)

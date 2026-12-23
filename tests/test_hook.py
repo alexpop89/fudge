@@ -223,6 +223,30 @@ class HookScriptIntegrationTest(unittest.TestCase):
         result = self.run_hook('{"hook_event_name": "Stop"}', dict(self.env, **{DIR_ENV: str(blocker / "status")}))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
+    def start_in_a_process_registered_as(self, entry, session_id, **env):
+        """A SessionStart as Claude Code runs it for a session with no one at its keyboard, `entry` being its own."""
+        home = Path(self.tmp.name) / "home"
+        (home / ".claude" / "sessions").mkdir(parents=True)
+        (home / ".claude" / "sessions" / "4242.json").write_text(json.dumps(entry))
+        env = dict(self.env, HOME=str(home), CLAUDE_PID="4242", CLAUDE_CODE_SESSION_ATTENDED="0", **env)
+        result = self.run_hook(json.dumps({"hook_event_name": "SessionStart", "cwd": "/p/build", "session_id": session_id}), env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        return StatusStore(Path(self.tmp.name))
+
+    def test_a_background_conversation_is_recorded_under_its_own_id_and_names_itself_to_what_it_launches(self):
+        env_file = Path(self.tmp.name) / "env.sh"
+        store = self.start_in_a_process_registered_as({"kind": "bg", "entrypoint": "cli"}, CLAUDE_ID,
+                                                      CLAUDE_ENV_FILE=str(env_file))
+        self.assertEqual((store.read(CLAUDE_ID)["status"], store.read(CLAUDE_ID)["in_iterm"]), ("idle", False))
+        self.assertIsNone(self.status())  # the iTerm2 id it inherited belongs to another tab
+        self.assertEqual(env_file.read_text().split(), ["export", f"FUDGE_LAUNCHED_BY={CLAUDE_ID}"])
+
+    def test_a_headless_run_launched_from_a_background_conversation_is_still_only_its_build(self):
+        store = self.start_in_a_process_registered_as({"kind": "interactive", "entrypoint": "sdk-cli"}, BUILD_ID,
+                                                      FUDGE_LAUNCHED_BY=CLAUDE_ID)
+        self.assertIsNotNone(store.child("builds").child(CLAUDE_ID).read(BUILD_ID))
+        self.assertEqual((store.read(BUILD_ID), self.status()), (None, None))
+
     def test_a_session_start_whose_env_file_cannot_be_written_still_records_the_session(self):
         missing = Path(self.tmp.name) / "missing"
         env = dict(self.env, CLAUDE_ENV_FILE=str(missing / "env.sh"))

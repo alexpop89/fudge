@@ -44,6 +44,30 @@ class ReadConversationTest(unittest.TestCase):
         self.assertEqual((self.read(records).title, self.read(records).ai_title), ("mine", "Tab title"))
         self.assertEqual(self.read([cli_user("p")]).ai_title, "")
 
+    def test_a_conversation_moved_to_the_background_names_the_one_it_went_on_as(self):
+        new = "5c1f0a6e-2b77-4a4b-9d3f-8e2c6b1a7f20"
+        moved = {"type": "continued-in", "sessionId": SID, "continuedInSessionId": new}
+        middle = [{"type": "assistant", "message": {"content": "x" * 200}}] * 200
+        path = write_transcript(self.dir, SID, [cli_user("p")] + middle + [moved, {"type": "last-prompt"}])
+        self.assertEqual(read_conversation(path).continued_in, new)
+        self.assertEqual(read_conversation_fast(path, limit=4096, head=1024, tail=1024).continued_in, new)
+        self.assertEqual(self.read([cli_user("p"), dict(moved, continuedInSessionId="../../x")]).continued_in, "")
+
+    def test_a_link_the_conversation_was_used_after_does_not_count(self):
+        # F-FBC-CR-002: one rule for both readers, also with the link at one end of a big file and the use at the other
+        new, again = "5c1f0a6e-2b77-4a4b-9d3f-8e2c6b1a7f20", "9b0d2c51-5f4e-4f55-8a53-0c0e2a7f1d11"
+        moved = {"type": "continued-in", "sessionId": SID, "continuedInSessionId": new}
+        reply = {"type": "assistant", "message": {"content": "x" * 200}}
+        cases = {"asked since": ([moved, cli_user("more")], ""), "answered since": ([reply] * 200 + [moved, reply], ""),
+                 "used long after": ([moved] + [reply] * 200, ""),
+                 "moved again": ([moved, cli_user("more"), dict(moved, continuedInSessionId=again)], again),
+                 "odd records": ([moved, {"type": ["user"], "note": {"type": "user"}}], new)}
+        for case, (records, expected) in cases.items():
+            with self.subTest(case):
+                path = write_transcript(self.dir, SID, [cli_user("p"), *records])
+                fast = read_conversation_fast(path, limit=4096, head=1024, tail=1024)
+                self.assertEqual((read_conversation(path).continued_in, fast.continued_in), (expected, expected))
+
     def test_user_prompts_lists_what_the_user_typed_in_order(self):
         tool_result = cli_user([{"type": "tool_result", "content": "ok"}])
         records = [cli_user("first ask"), tool_result, cli_user("<command-name>/clear</command-name>"),

@@ -219,10 +219,17 @@ class ParkingTest(unittest.TestCase):
         self.change(parkedJobId="job-1")
         self.assert_refused(parking.UNCONFIRMED)
 
-    def test_refused_for_a_background_service_conversation_even_when_it_is_listed(self):
-        self.list_anyway()  # today's list leaves it out; a list that shows it must not make it a target
-        self.change(kind="bg")
+    def test_refused_for_a_background_service_conversation_though_it_is_listed(self):
+        self.change(kind="bg", jobId="job-1")
         self.assert_refused(parking.UNCONFIRMED)
+
+    def test_neither_a_tab_left_behind_nor_the_background_conversation_it_shows_is_parked(self):
+        self.change(kind="bg", jobId="job-1")
+        self.alive.add(5555)
+        self.starts[5555] = STARTED
+        self.register(dict(self.entry, pid=5555, sessionId=OTHER, parkedJobId="job-1"), pid=5555)
+        self.assert_refused(parking.UNCONFIRMED)
+        self.assertEqual((parking.park(OTHER, 0, self.machine()), self.signals), (parking.NOT_OPEN, []))
 
     def test_each_finish_is_asked_to_close_once(self):
         self.assert_parked()

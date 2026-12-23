@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .history_index import Found
+from .moves import went_on_as
 
 LIMIT = 200
 
@@ -13,8 +14,10 @@ class HistoryView:
         self._index, self._registry, self._labeller = index, registry, labeller
 
     def build(self) -> dict:
-        live = self._registry.live_session_ids()
-        found = [entry for entry in self._index.entries() if entry[0].session_id not in live]
+        live, entries = self._registry.live_session_ids(), self._index.entries()
+        by_id = {entry[0].session_id: entry for entry in entries}
+        found = [entry for entry in entries  # open ones are listed above, as is what a move left behind them
+                 if entry[0].session_id not in live and not went_on_as(entry[0].session_id, live, by_id)]
         found.sort(key=lambda entry: (entry[1], entry[0].session_id), reverse=True)
         return {"conversations": [self._row(entry) for entry in found[:LIMIT]], "total": len(found), "limit": LIMIT}
 

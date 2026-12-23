@@ -20,7 +20,8 @@ type $ = EngineInterface
 export async function openSession($: $, conversation: string, status: string): Promise<void> {
   try {
     const ran = await runFudge($, ['--focus', conversation]) // the switch goes first; marking seen and the refresh can wait
-    if (ran?.exitCode !== 0) $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+    if (ran?.exitCode === 2) await copyResume($, conversation) // it runs in the background, with no iTerm2 tab to show it
+    else if (ran?.exitCode !== 0) $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
   } finally {
     if (status === 'done') await markSeen($, conversation) // seen everywhere, even where switching tabs isn't possible or times out
   }

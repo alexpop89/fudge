@@ -13,8 +13,9 @@ from typing import Iterable, List, Optional, Set, Tuple
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _QUEUE_MARK, _TASK_ID = b'"type":"queue-operation"', re.compile(r"<task-id>([^<]+)</task-id>")
-_TITLE_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle"}
-_USER_MARK, _TITLE_MARKS, _CWD_MARK = '"type":"user"', ('"type":"custom-title"', '"type":"ai-title"'), '"cwd":'
+_LATEST_KEYS = {"custom-title": "customTitle", "ai-title": "aiTitle", "continued-in": "continuedInSessionId"}  # the last of each wins
+_USER_MARK, _LATEST_MARKS, _CWD_MARK = '"type":"user"', tuple(f'"type":"{kind}"' for kind in _LATEST_KEYS), '"cwd":'
+_SAID = {"user": _USER_MARK, "assistant": '"type":"assistant"'}  # one of these after a move: the conversation was used again
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")  # how Claude Code turns the folder it was started in into a transcript folder name
 _PROMPT_CHARS, _TITLE_CHARS, UNTITLED = 200, 80, "Untitled conversation"
 _TAIL_BYTES = 1 << 20  # how much of a transcript's end is read: Claude re-writes titles and task end notices there, and the file grows without bound
@@ -28,6 +29,7 @@ class Conversation:
     prompt: str
     named: bool = False  # it has a custom title, from the user or from /rename
     ai_title: str = ""  # the title Claude writes for the terminal tab, set once near the start
+    continued_in: str = ""  # the id it went on as, once moved to Claude Code's background service and not used since
 
 
 def is_session_id(text) -> bool:
@@ -45,9 +47,8 @@ def read_conversation(path) -> Optional[Conversation]:
 
 
 def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, tail: int = _TAIL_BYTES) -> Optional[Conversation]:
-    """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt
-    sits near the start and Claude keeps re-writing the latest titles near the end. A title given long ago in a
-    file that grew a lot since can be missed; open sessions take their names from Claude's registry instead."""
+    """Like read_conversation, but a transcript over `limit` bytes is read at its two ends only: the first prompt near the
+    start, the latest titles and a move near the end. An old title can be missed; open sessions are named by the registry."""
     try:
         size = os.path.getsize(path)
         if size <= limit:
@@ -55,7 +56,7 @@ def read_conversation_fast(path, limit: int = 2 << 20, head: int = 256 << 10, ta
         with open(path, "rb") as handle:
             start, _ = handle.read(head), handle.seek(size - tail)
             end = handle.read()
-    except OSError:
+    except (OSError, ValueError):  # a path the hook was handed may not even be one
         return None
     lines = start.decode("utf-8", "replace").splitlines()[:-1] + end.decode("utf-8", "replace").splitlines()[1:]
     return _Scan.of(lines).conversation(*_named(path))
@@ -72,7 +73,7 @@ def ended_tasks(path, tail: int = _TAIL_BYTES) -> Set[str]:
     return {task for task in map(_ended_task, lines) if task}
 
 
-def _tail_lines(path, tail: int) -> List[bytes]:
+def _tail_lines(path, tail: int = _TAIL_BYTES) -> List[bytes]:
     with open(path, "rb") as handle:
         start = max(0, os.fstat(handle.fileno()).st_size - tail)
         handle.seek(start)
@@ -99,7 +100,7 @@ def user_prompts(path) -> List[str]:
     """Every prompt the user typed, in order (each cut to 200 characters); empty for an unreadable file."""
     try:
         with open(path, encoding="utf-8", errors="replace") as lines:
-            records = [record for record in (_record(line, True) for line in lines) if record]
+            records = [record for record in (_record(line, (_USER_MARK,)) for line in lines) if record]
     except OSError:
         return []
     return [text for text in (_prompt_of(record) for record in records if record.get("type") == "user") if text]
@@ -107,27 +108,31 @@ def user_prompts(path) -> List[str]:
 
 class _Scan:
     def __init__(self):
-        self.user, self.prompt, self.titles, self.last = None, "", {}, ""
+        self.user, self.prompt, self.latest, self.last = None, "", {}, ""
 
     @classmethod
     def of(cls, lines: Iterable[str]) -> "_Scan":
         scan = cls()
         for line in lines:
             scan.last = line if _CWD_MARK in line else scan.last
-            record = _record(line, scan.wants_user())
+            record = _record(line, scan.marks())
             if record is not None and not scan.take(record):
                 break
         return scan
 
-    def wants_user(self) -> bool:
-        return not self.prompt
+    def marks(self) -> Tuple[str, ...]:  # a line without one of these isn't worth parsing
+        if self.latest.get("continued-in"):
+            return (*_LATEST_MARKS, *_SAID.values())
+        return _LATEST_MARKS if self.prompt else (*_LATEST_MARKS, _USER_MARK)
 
     def take(self, record: dict) -> bool:
         """False once the file can no longer be a conversation we list."""
-        kind = record.get("type")
-        if kind in _TITLE_KEYS:
-            self.titles[kind] = _text(record.get(_TITLE_KEYS[kind])) or self.titles.get(kind, "")
+        kind = _text(record.get("type"))
+        if kind in _LATEST_KEYS:
+            self.latest[kind] = _text(record.get(_LATEST_KEYS[kind])) or self.latest.get(kind, "")
             return True
+        if kind in _SAID:
+            self.latest.pop("continued-in", None)
         return kind != "user" or self._take_user(record)
 
     def _take_user(self, record: dict) -> bool:
@@ -141,9 +146,9 @@ class _Scan:
     def conversation(self, session_id: str, folder: str) -> Optional[Conversation]:
         if self.user is None or not _listable(self.user):
             return None
-        title = self.titles.get("custom-title") or self.titles.get("ai-title") or self.prompt[:_TITLE_CHARS]
-        named, ai_title = bool(self.titles.get("custom-title")), self.titles.get("ai-title", "")
-        return Conversation(session_id, self._started_in(folder), title.strip() or UNTITLED, self.prompt, named, ai_title)
+        title = (self.latest.get("custom-title") or self.latest.get("ai-title") or self.prompt[:_TITLE_CHARS]).strip() or UNTITLED
+        named, ai_title, moved = bool(self.latest.get("custom-title")), self.latest.get("ai-title", ""), self.latest.get("continued-in")
+        return Conversation(session_id, self._started_in(folder), title, self.prompt, named, ai_title, moved if is_session_id(moved) else "")
 
     def _started_in(self, folder: str) -> str:
         """Records carry the shell's folder, which moves below the one Claude was started in, and the transcript's
@@ -156,21 +161,16 @@ class _Scan:
         return next((path for path in found if _NOT_ALNUM.sub("-", path) == folder and os.path.isdir(path)), self.user["cwd"])
 
 
-def _record(line: str, wants_user: bool) -> Optional[dict]:
-    if not (any(mark in line for mark in _TITLE_MARKS) or (wants_user and _USER_MARK in line)):
-        return None
+def _record(line: str, marks: Tuple[str, ...]) -> Optional[dict]:
     try:
-        record = json.loads(line)
+        record = json.loads(line) if any(mark in line for mark in marks) else None
     except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
 
 
 def _cwd_of(line: str) -> Optional[str]:
-    try:
-        cwd = json.loads(line).get("cwd") if line else None
-    except (ValueError, RecursionError, AttributeError):
-        return None
+    cwd = (_record(line, (_CWD_MARK,)) or {}).get("cwd")
     return cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
 
 

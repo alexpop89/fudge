@@ -284,6 +284,18 @@ test('the line above the prompt keeps a parked conversation that is still in Fin
   await ui.unmount()
 })
 
+test('clicking a background conversation that no iTerm2 tab can show copies the command that opens it', async ($, on) => {
+  const runs: string[] = []
+  engine(on, cache('working'), { runs, focus: { exitCode: 2, stdout: '', stderr: '' } }) // what --focus answers then
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'open:b' })
+  expect(runs.some(run => run.includes('"--resume","b"'))).toBe(true)
+  expect(runs.some(run => run.includes('pbcopy'))).toBe(true)
+  await ui.unmount()
+})
+
 test('clicking a project folds its sessions away and back', async ($, on) => {
   engine(on, cache('working'))
   await start($)

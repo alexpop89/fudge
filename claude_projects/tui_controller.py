@@ -16,7 +16,7 @@ _LIVE, _RESUMABLE = ("s", "n", "f"), ("c", "o")
 
 class Controller:
     """core: LocalCore (or a fake). effects: copy(text), notify(message), iterm_panel_running(), focus(conversation) -> ""
-    or why not, open(conversation) -> "" or why not, None when there's no iTerm2 panel to ask."""
+    or why not, open(conversation) -> "" or why not; both answer None when only an iTerm2 panel could and there's none."""
 
     def __init__(self, core, effects, clock: Callable[[], float] = time.time):
         self.ui, self.running, self.message = Ui(), True, ""
@@ -91,6 +91,8 @@ class Controller:
             self._core.mark_seen(conversation)
             self._refresh_state()
         problem = self._effects.focus(conversation)  # through the iTerm2 panel, which knows the session's tab
+        if problem is None:  # it runs in the background and there's no panel to open it with: hand out its command
+            return self._resume(conversation)
         if problem:
             self._say("Marked as seen." if done else problem)
 

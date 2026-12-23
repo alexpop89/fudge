@@ -18,8 +18,8 @@ from typing import Callable, Optional
 
 from .claude_registry import ClaudeRegistry, pid_alive
 from .events import DONE, IDLE
+from .history_index import DirectTranscripts
 from .local_core import UNKNOWN_CONVERSATION, LocalPaths
-from .pane_snapshot import DirectTranscripts
 from .parked import ParkStore
 from .registry_source import RegistrySessionSource
 from .resumer import folder_problem
