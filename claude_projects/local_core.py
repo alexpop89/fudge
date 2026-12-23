@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Tuple
 
-from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, pid_alive
+from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, attach_command, pid_alive
 from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, TranscriptCache
 from .history_view import HistoryView
 from .labels import CwdLabeller, ProjectLabels
-from .pins import DEFAULT_FILE as PINS_FILE, PinnedConversations, PinStore
+from .moves import FollowingRegistry
+from .pins import DEFAULT_FILE as PINS_FILE, FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
 from .resumer import ALREADY_OPEN, folder_problem
@@ -47,8 +48,10 @@ class LocalCore:
         self._wire(ProjectResolver(), paths.home)
 
     def _wire(self, resolver: ProjectResolver, home: str) -> None:
-        details = DetailsLookup(self._store, self._registry, self._seen)
+        self._shown = FollowingRegistry(self._registry)
+        details = DetailsLookup(self._store, self._shown, self._seen)
         pinned = PinnedConversations(self._pins, self._index, resolver)
+        self._following = FollowingPins(self._pins, self._transcripts)
         self._builder = ViewBuilder(details, resolver, pinned, home=home)
         self._source = RegistrySessionSource(self._registry, self._transcripts)
         self._history = HistoryView(self._index, self._registry, CwdLabeller(resolver, ProjectLabels(home)))
@@ -57,16 +60,20 @@ class LocalCore:
         return dict(self._builder.build(self._source.snapshots()), usage=self._usage())
 
     def history(self) -> dict:
-        return unpinned(self._history.build(), self._pins.ids())
+        return unpinned(self._history.build(), self._following.ids())
 
     def mark_seen(self, conversation_id: str) -> None:
         self._seen.mark(conversation_id)
 
     def pin(self, conversation_id: str, pinned: bool) -> None:
-        self._pins.set(conversation_id, pinned)
+        self._following.set(conversation_id, pinned)
 
     def resume_command(self, conversation_id: str) -> Tuple[str, str]:
-        """(command to paste into a terminal, "") or ("", why it can't be resumed)."""
+        """(command to paste into a terminal, "") or ("", why it can't be resumed). One the background service runs is
+        attached to, since resuming it would start a second copy."""
+        job = self._registry.background().get(conversation_id)
+        if job:
+            return attach_command(job), ""
         if conversation_id in self._registry.live_session_ids():
             return "", ALREADY_OPEN
         found = self._transcripts.get(conversation_id)
@@ -74,6 +81,9 @@ class LocalCore:
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
     def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:
-        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, never twice."""
-        record = self._store.read(session_id) or {}
-        return not (iterm_panel_running and record.get("in_iterm") is True)
+        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, so not from here too.
+        A moved conversation is in iTerm2 when a tab it was moved from is. Two still come (F-FBC-CR-008) when only a
+        `claude attach` tab shows it: the iTerm2 panel posts for that tab, and no record here says it is in one."""
+        ids = [session_id, *self._shown.left_behind(session_id)]
+        in_iterm = any((self._store.read(one) or {}).get("in_iterm") is True for one in ids)
+        return not (iterm_panel_running and in_iterm)

@@ -34,6 +34,11 @@ class ItermLauncherTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.sent, [(resume_command("/Users/me/p", SID), True)])
         self.assertEqual(session.activations, [(True, True)])
 
+    async def test_attaches_with_a_command_no_alias_can_turn_into_a_new_session(self):
+        session = FakeSession("S-NEW")
+        await ItermLauncher(FakeTabFactory(session)).attach("38185197")
+        self.assertEqual(session.sent, [("command claude attach 38185197\r", True)])
+
     async def test_no_tab_is_a_launch_failure(self):
         with self.assertRaises(LaunchFailed):
             await ItermLauncher(FakeTabFactory(returns_tab=False)).open("/p", SID)

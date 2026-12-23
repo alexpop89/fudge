@@ -15,16 +15,26 @@ UNSAFE_FOLDER = "That conversation's folder name has control characters, so it c
 
 
 class Resumer:
-    """index: find(id) -> (Conversation, mtime) or None. opened: live_session_ids(), remember(id, tab).
-    launcher: async open(cwd, id) -> the new tab's iTerm2 session id."""
+    """index: find(id) -> (Conversation, mtime) or None. opened: live_session_ids(), remember(id, tab), job_of(id).
+    launcher: async open(cwd, id) or attach(job) -> the new tab's iTerm2 session id."""
 
     def __init__(self, index, opened, launcher):
         self._index, self._opened, self._launcher = index, opened, launcher
 
     async def resume(self, session_id: str) -> Optional[dict]:
         """None: no such listed conversation. Otherwise {"ok": True} or {"ok": False, "error"}."""
+        job = await asyncio.to_thread(self._opened.job_of, session_id)
+        if job:  # the background service runs it: resuming would start a second copy
+            return await self._attach(job)
         checked = await asyncio.to_thread(self._check, session_id)
         return await self._open(checked) if isinstance(checked, Conversation) else checked
+
+    async def _attach(self, job: str) -> dict:
+        try:
+            await self._launcher.attach(job)
+        except LaunchFailed:
+            return _refusal(NO_WINDOW)
+        return {"ok": True}
 
     def _check(self, session_id: str) -> Union[None, Conversation, dict]:
         found = self._index.find(session_id)

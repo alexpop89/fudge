@@ -5,7 +5,7 @@ from typing import Callable, Dict, Set
 
 
 class OpenConversations:
-    """registry: live_session_ids(). tab_open: (iTerm2 session id) -> bool."""
+    """registry: live_session_ids(), background(). tab_open: (iTerm2 session id) -> bool."""
 
     def __init__(self, registry, tab_open: Callable[[str], bool]):
         self._registry, self._tab_open = registry, tab_open
@@ -13,6 +13,10 @@ class OpenConversations:
 
     def remember(self, session_id: str, tab_id: str) -> None:
         self._launched[session_id] = tab_id
+
+    def job_of(self, session_id: str) -> str:
+        """The id `claude attach` takes when the background service runs this conversation, else ""."""
+        return self._registry.background().get(session_id, "")
 
     def live_session_ids(self) -> Set[str]:
         registered = self._registry.live_session_ids()

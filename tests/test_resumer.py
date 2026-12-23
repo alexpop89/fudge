@@ -27,10 +27,17 @@ class ResumerTest(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def resumer(self, conversation="default", live=(), error=None, tab_open=lambda _tab: False):
+    def resumer(self, conversation="default", live=(), error=None, tab_open=lambda _tab: False, jobs=None):
         index = FakeIndex(self.conversation if conversation == "default" else conversation)
         self.launcher = FakeLauncher(error)
-        return Resumer(index, OpenConversations(FakeRegistry(live=live), tab_open), self.launcher)
+        return Resumer(index, OpenConversations(FakeRegistry(live=live, jobs=jobs), tab_open), self.launcher)
+
+    async def test_a_background_conversation_gets_a_tab_attached_to_it_never_a_second_copy(self):
+        resumer = self.resumer(live={SID}, jobs={SID: "38185197"})
+        self.assertEqual(await resumer.resume(SID), {"ok": True})
+        self.assertEqual((self.launcher.attached, self.launcher.opened), (["38185197"], []))
+        self.launcher.error = LaunchFailed("no window")
+        self.assertEqual(await resumer.resume(SID), {"ok": False, "error": "Couldn't open a new iTerm2 tab."})
 
     async def test_unknown_id_is_none(self):
         self.assertIsNone(await self.resumer(conversation=None).resume(SID))

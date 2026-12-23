@@ -6,22 +6,23 @@ import logging
 import os
 import re
 import time
-from typing import Awaitable, Callable, NamedTuple, Optional
+from typing import Awaitable, Callable, NamedTuple, Optional, Tuple
 
 import iterm2
 
 from .auto_namer import AutoNamer
 from .claude_registry import ClaudeRegistry
 from .events import DONE, WAITING
-from .history_index import HistoryIndex
+from .history_index import HistoryIndex, TranscriptCache
 from .history_view import HistoryView
 from .iterm_launcher import ItermLauncher
 from .open_conversations import OpenConversations
 from .panel_address import PanelAddress
-from .pins import PinnedConversations, PinStore
+from .pins import FollowingPins, PinnedConversations, PinStore
 from .iterm_source import ItermSessionSource
 from .iterm_terminal import ItermTerminal
 from .labels import CwdLabeller, ProjectLabels
+from .moves import FollowingRegistry
 from .projects import ProjectResolver
 from .renamer import SessionRenamer
 from .seen_store import SeenStore
@@ -45,13 +46,18 @@ TAB_COLORS = {WAITING: iterm2.Color(214, 76, 62), DONE: iterm2.Color(60, 160, 90
 _TTY = re.compile(r"/dev/ttys[0-9]+")
 
 
-def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Services:
+def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Tuple[Services, FollowingRegistry]:
+    """The panel's services, and Claude's registry as the tabs show it, which naming them reads too."""
     registry, terminal, resolver = ClaudeRegistry(), ItermTerminal(app), ProjectResolver()
     index, pins = HistoryIndex(), PinStore()  # one transcript index for Older conversations and pins
-    details = DetailsLookup(StatusStore(default_dir(os.environ)), registry, seen)
+    transcripts = TranscriptCache(index)
+    shown = FollowingRegistry(registry)  # a parked tab reads as the background conversation it shows
+    details = DetailsLookup(StatusStore(default_dir(os.environ)), shown, seen)
     builder = ViewBuilder(details, resolver, PinnedConversations(pins, index, resolver))
     history = _history_services(index, _open_conversations(app, registry), _tab_opener(app, connection))
-    return Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, registry), *history, UsageReader(), pins)
+    services = Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, shown), *history, UsageReader(),
+                        FollowingPins(pins, transcripts))
+    return services, shown
 
 
 def _tab_opener(app: iterm2.App, connection: iterm2.Connection):
@@ -173,10 +179,10 @@ async def _start_server(services: Services):
 
 async def main(connection: iterm2.Connection) -> None:
     app, seen = await iterm2.async_get_app(connection), SeenStore()
-    services = build_services(app, connection, seen)
+    services, shown = build_services(app, connection, seen)
     await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
     warming = asyncio.create_task(_warm_history(services))  # noqa: F841 - keep a reference until we exit
-    namer = AutoNamer(ClaudeRegistry(), ItermTerminal(app), ConversationNamer(HistoryIndex()))
+    namer = AutoNamer(shown, ItermTerminal(app), ConversationNamer(HistoryIndex()))
     layout = TabLayout()
     watchers = Watchers(seen, _focused(app), {}, TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer,
                         lambda: asyncio.to_thread(layout.save, tabs_of(app), places_of(app), active_of(app)))  # read here, written off the loop

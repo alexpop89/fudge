@@ -1,4 +1,5 @@
 """End to end without iTerm2: real registry files, hook store, renamer and HTTP server over fake sessions."""
+import asyncio
 import json
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ from claude_projects.seen_store import SeenStore
 from claude_projects.history_index import HistoryIndex
 from claude_projects.history_view import HistoryView
 from claude_projects.hook import handle
+from claude_projects.iterm_bridge import focus_session
+from claude_projects.moves import FollowingRegistry
+from claude_projects.panel_address import PanelAddress
 from claude_projects.iterm_launcher import ItermLauncher
 from claude_projects.iterm_source import ItermSessionSource
 from claude_projects.iterm_terminal import ItermTerminal
@@ -70,9 +74,10 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         terminal = ItermTerminal(app)
         self.pins = PinStore(base / "pins.json")
         pinned = PinnedConversations(self.pins, HistoryIndex(self.projects), ProjectResolver(git_root=lambda cwd: None))
-        builder = ViewBuilder(DetailsLookup(self.store, registry, SeenStore(base / "seen")), ProjectResolver(git_root=lambda cwd: None),
+        shown = FollowingRegistry(registry)  # as app.py wires it
+        builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), ProjectResolver(git_root=lambda cwd: None),
                               pinned, home="/Users/me")
-        renamer = SessionRenamer(terminal, registry, Timing(confirm_timeout=1.0, poll_interval=0.01))
+        renamer = SessionRenamer(terminal, shown, Timing(confirm_timeout=1.0, poll_interval=0.01))
         self.write_history()
         resolver = ProjectResolver(git_root=lambda cwd: None)
         opened = OpenConversations(registry, lambda tab_id: app.get_session_by_id(tab_id) is not None)
@@ -202,6 +207,24 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         status, _, body = await http_request(self.base + "rename?id=S-BYTE&name=x", "POST")
         self.assertEqual((status, self.byte.sent), (409, []))
         self.assertIn("isn't running Claude", json.loads(body)["error"])
+
+    def move_to_the_background(self, new):
+        """The background service runs `new`, and the process in pawpy's tab is parked on it."""
+        entry = {"sessionId": new, "cwd": str(self.workdir), "kind": "bg", "jobId": new[:8], "status": "busy"}
+        (self.tmp_sessions() / "9500.json").write_text(json.dumps(entry))
+        self.pawpy.write_entry(parkedJobId=new[:8])
+
+    async def test_the_tab_a_conversation_was_moved_from_is_the_new_one_to_the_panel_and_to_a_click(self):
+        self.pawpy.write_entry(sessionId=CLI_ID)  # the copy left behind, idle
+        self.move_to_the_background(BUILD_ID)
+        row = (await self.sessions())["S-PAWPY"]
+        self.assertEqual((row["conversation"], row["status"]), (BUILD_ID, "working"))
+        status, _, _ = await http_request(self.base + "rename?id=S-PAWPY&name=x", "POST")
+        self.assertEqual((status, self.pawpy.sent), (409, []))  # it is busy, whatever the copy says
+        address = PanelAddress(self.tmp_sessions().parent / "panel-address.json")
+        address.save(self.base)
+        self.assertEqual(await asyncio.to_thread(focus_session, BUILD_ID, address, self.tmp_sessions()), "")
+        self.assertEqual(self.pawpy.activations, [(True, True)])
 
     async def test_clicking_a_session_activates_it(self):
         status, _, _ = await http_request(self.base + "focus?id=S-BYTE", "POST")

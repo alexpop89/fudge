@@ -17,6 +17,11 @@ class SnapshotsTest(unittest.IsolatedAsyncioTestCase):
             SessionSnapshot("b", "Chat", "/p/pawpy", "⌘2", None),
             SessionSnapshot("c", "BE-737 review", "/w/byte", "⌘1", 9680)])
 
+    async def test_a_tab_attached_to_a_background_session_says_which(self):
+        session = FakeSession("a", processTitle="claude", commandLine="claude attach 38185197", autoName="Chat")
+        snapshots = await ItermSessionSource(FakeApp(FakeWindow(FakeTab(session)))).snapshots()
+        self.assertEqual(snapshots, [SessionSnapshot("a", "Chat", "", "⌘1", attached="38185197")])
+
     async def test_skips_sessions_that_fail_to_report(self):
         app = FakeApp(FakeWindow(FakeTab(BrokenSession("x"), claude_session("a", "Chat", "/r"))))
         self.assertEqual([s.session_id for s in await ItermSessionSource(app).snapshots()], ["a"])

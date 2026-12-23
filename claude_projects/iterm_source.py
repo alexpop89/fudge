@@ -37,8 +37,8 @@ class ItermSessionSource:
 
 def _to_snapshot(session_id: str, values: Mapping[str, object], tab_index: int) -> SessionSnapshot:
     name = clean_name(values.get("autoName") or values.get("name") or "")
-    pid = as_pid(values.get("jobPid"))
-    return SessionSnapshot(session_id, name, values.get("path") or "", tab_shortcut(tab_index), pid)
+    pid, attached = as_pid(values.get("jobPid")), attached_job(values.get("commandLine"))
+    return SessionSnapshot(session_id, name, values.get("path") or "", tab_shortcut(tab_index), pid, attached)
 
 
 def is_claude(values: Mapping[str, object]) -> bool:
@@ -46,6 +46,14 @@ def is_claude(values: Mapping[str, object]) -> bool:
         return True
     command = str(values.get("commandLine") or "").split()
     return bool(command) and os.path.basename(command[0]) == "claude"
+
+
+def attached_job(command_line: object) -> str:
+    """X in `claude attach X`: that process has no session of its own, it shows a background one."""
+    words = str(command_line or "").split()
+    attaching = len(words) == 3 and words[1] == "attach" and os.path.basename(words[0]) == "claude"
+    # shortcut: `claude attach` also takes a name, and a tab attached by name isn't matched; look names up if that's used
+    return words[2] if attaching else ""
 
 
 def as_pid(value: object) -> Optional[int]:

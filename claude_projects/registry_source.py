@@ -1,4 +1,5 @@
-"""Lists every interactive Claude session on this machine from Claude Code's registry, whatever terminal runs it.
+"""Lists every Claude session someone works in on this machine from Claude Code's registry, whatever terminal runs
+it, or none does: Claude Code's background service.
 
 This is what the terminal panel shows; the iTerm2 panel lists iTerm2's own sessions instead.
 """
@@ -6,18 +7,20 @@ from __future__ import annotations
 
 from typing import List
 
-from .transcripts import is_session_id
+from .claude_registry import is_conversation
 from .view_model import SessionSnapshot
 
 
 class RegistrySessionSource:
-    """registry: live_entries() -> [(pid, entry)]. transcripts: get(session_id) -> (Conversation, mtime) or None."""
+    """registry: live_entries() -> [(pid, entry)], parked_on(entry).
+    transcripts: get(session_id) -> (Conversation, mtime) or None."""
 
     def __init__(self, registry, transcripts):
         self._registry, self._transcripts = registry, transcripts
 
     def snapshots(self) -> List[SessionSnapshot]:
-        live = [(pid, entry) for pid, entry in self._registry.live_entries() if _interactive(entry)]
+        live = [(pid, entry) for pid, entry in self._registry.live_entries()
+                if is_conversation(entry) and not self._registry.parked_on(entry)]  # parked: its row is what it shows
         return [self._snapshot(pid, entry) for pid, entry in sorted(live, key=_started)]
 
     def _snapshot(self, pid: int, entry: dict) -> SessionSnapshot:
@@ -31,9 +34,3 @@ def _started(live) -> tuple:
     pid, entry = live
     started = entry.get("startedAt")
     return (started if isinstance(started, (int, float)) and not isinstance(started, bool) else 0), pid
-
-
-def _interactive(entry: dict) -> bool:
-    """A session someone works in. Headless `claude -p` runs also register as interactive, but with an SDK entrypoint."""
-    headless = str(entry.get("entrypoint") or "").startswith("sdk")
-    return entry.get("kind") in (None, "interactive") and not headless and is_session_id(entry.get("sessionId"))
