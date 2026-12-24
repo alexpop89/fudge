@@ -18,13 +18,13 @@ from .claude_registry import ClaudeRegistry, attach_command, pid_alive
 from .events import DONE, IDLE
 from .history_index import DirectTranscripts
 from .desktop import iterm_panel_running
-from .local_core import UNKNOWN_CONVERSATION, LocalCore, LocalPaths
+from .local_core import LocalCore, LocalPaths, resume_problem
 from .moves import FollowingRegistry
 from .parked import ParkedConversations, ParkStore
 from .pins import FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
-from .resumer import ALREADY_OPEN, folder_problem
+from .resumer import ALREADY_OPEN
 from .seen_store import SeenStore
 from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
@@ -91,7 +91,7 @@ def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Cal
     if session_id in registry.live_session_ids():
         return "", ALREADY_OPEN
     found = DirectTranscripts(paths.projects).get(session_id) if is_session_id(session_id) else None
-    problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION
+    problem = resume_problem(found)
     return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {session_id}", "")
 
 

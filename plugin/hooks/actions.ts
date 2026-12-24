@@ -17,7 +17,7 @@ const settingsOpen = atom({ plugin: 'fudge', key: 'settingsOpen' } as const, fal
 
 type $ = EngineInterface
 
-export async function openSession($: $, conversation: string, status: string): Promise<void> {
+async function openSession($: $, conversation: string, status: string): Promise<void> {
   try {
     const ran = await runFudge($, ['--focus', conversation]) // the switch goes first; marking seen and the refresh can wait
     if (ran?.exitCode === 2) await copyResume($, conversation) // it runs in the background, with no iTerm2 tab to show it

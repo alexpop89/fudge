@@ -69,18 +69,24 @@ async function current($: $): Promise<Snapshot | null> {
   return age < Math.min(settings().parkAfterSeconds, settings().parkIdleAfterSeconds) ? state : null
 }
 
-// The rows due now, in list order. This Fudge's own is left out, as parking it would end the one that parks.
+// The rows due now, in list order. This Fudge's own is left out, as parking it would end the one that parks, and so
+// is the conversation front.json names, even where this terminal never reported focus.
 async function dueNow($: $, state: Snapshot): Promise<Due[]> {
-  // F-PARK-021: automatic parking also skips the conversation front.json names, even where this terminal never reported focus
   const spared = [await $.session.id(), await frontSession($)]
   const now = (await $.clock.now()) / 1000
   const rows = state.projects.flatMap(project => project.sessions)
   return rows.flatMap(row => dueRow(row, now) ?? []).filter(one => !spared.includes(one.conversation))
 }
 
+// Whether nothing on a row itself rules a park out. Fudge never closes a conversation Claude Code runs in the
+// background, so such a row offers no Park and is never asked about; Fudge refuses it anyway, so this only saves a call.
+export function mayPark(row: Session): boolean {
+  return row.agents.length === 0 && !row.background
+}
+
 function dueRow(row: Session, now: number): Due | null {
   const [from, limit] = leftAlone(row)
-  if (from == null || now - from < limit || row.agents.length > 0 || row.background) return null
+  if (from == null || now - from < limit || !mayPark(row)) return null
   const conversation = row.conversation || row.id
   return { conversation, limit, key: `${conversation}:${row.since}:${row.seen}` }
 }

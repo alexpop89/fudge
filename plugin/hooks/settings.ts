@@ -7,7 +7,6 @@ export type Side = 'right' | 'bottom'
 
 export type Settings = {
   side: Side
-  // F-PARK-027: plugin.json's description of each says automatic parking needs a terminal that reports focus
   parkAfterSeconds: number
   parkIdleAfterSeconds: number
   olderRefreshSeconds: number

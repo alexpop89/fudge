@@ -18,11 +18,10 @@ from typing import Callable, Optional, Tuple
 from .claude_registry import ClaudeRegistry, pid_alive
 from .events import DONE, IDLE
 from .history_index import DirectTranscripts
-from .local_core import UNKNOWN_CONVERSATION, LocalPaths
+from .local_core import LocalPaths, resume_problem
 from .parked import ParkStore
 from .processes import read_process
 from .registry_source import RegistrySessionSource
-from .resumer import folder_problem
 from .seen_store import SeenStore, number
 from .session_details import Details, DetailsLookup
 from .status_store import StatusStore
@@ -141,8 +140,7 @@ class _Attempt:
 
     def _reopen_problem(self) -> str:
         """A parked row has to open again, so this asks what `--resume` will ask."""
-        found = DirectTranscripts(self._machine.paths.projects).get(self._snapshot.session_id)
-        return (folder_problem(found[0].cwd) or "") if found else UNKNOWN_CONVERSATION
+        return resume_problem(DirectTranscripts(self._machine.paths.projects).get(self._snapshot.session_id))
 
     def _last_read_problem(self) -> str:
         """The last read before the signal: the same entry still, and one that may be closed."""
@@ -167,9 +165,10 @@ def _identified(entry: dict, snapshot, started: str) -> bool:
 
 
 def _closable(entry: dict) -> bool:
-    """"idle" in Claude's own word, never merely not busy, in a terminal, with nothing moved to a background job."""
+    """"idle" in Claude's own word, never merely not busy, in a terminal and no other app's, with nothing moved to a
+    background job."""
     idle_here = entry.get("status") == "idle" and entry.get("kind") in (None, "interactive")
-    return idle_here and entry.get("parkedJobId") is None
+    return idle_here and entry.get("entrypoint") in (None, "cli") and entry.get("parkedJobId") is None
 
 
 def _state_problem(details: Details) -> str:

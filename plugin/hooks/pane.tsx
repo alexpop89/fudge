@@ -7,7 +7,7 @@ import { markSeen, openRow, toggleProject, toggleSettings, unpark } from './acti
 import { age, clip, usageRows } from './format'
 import { older } from './older'
 import { options } from './options'
-import { parkByHand } from './park'
+import { mayPark, parkByHand } from './park'
 import { parts } from './parts'
 import { hide } from './place'
 import { scrolled } from './scroll'
@@ -57,8 +57,7 @@ export async function pane($: $, e: any): Promise<JSX.Element> {
     ? [<Button key={key} plain onPress={() => unpark($, session.conversation || session.id)}><Text color="subtle">✕</Text></Button>]
     : [])
   // Park is on a row in Finished and on an idle row under its project, unless the row already shows it can't work.
-  // F-PARK-023: Fudge never closes a conversation Claude Code runs in the background, so such a row offers none
-  const offersPark = (session: Session) => state.can_park && !session.parked && !session.background && session.agents.length === 0
+  const offersPark = (session: Session) => state.can_park && !session.parked && mayPark(session)
   const parkButton = (session: Session) => <Button key={`park:${session.id}`} label="Park" onPress={() => parkByHand($, session.conversation || session.id)} />
   // A name is clipped shorter by what else its row carries: "parked" and its ✕, or Park as the terminal draws a button.
   const clipped = (session: Session, parks = false) => fit(session.name, session.parked ? ' parked ✕'.length : parks ? ' [ Park ]'.length : 0)

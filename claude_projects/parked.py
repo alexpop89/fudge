@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .events import CLOSED
 from .pins import _CLOSED_ORDER  # parked rows sit where the other closed rows of a project do
+from .seen_store import number
 from .session_details import Details
 from .status_store import StatusStore, default_dir
 from .transcripts import is_session_id
@@ -83,8 +84,8 @@ class ParkedConversations:
 def _well_formed(record) -> bool:
     if not isinstance(record, dict) or not all(isinstance(record.get(key), str) for key in ("name", "project_dir")):
         return False
-    since, pid = record.get("since"), record.get("pid")
+    since, pid = number(record.get("since")), record.get("pid")
     if not isinstance(pid, int) or isinstance(pid, bool):
         return False
     # json reads Infinity too, which is no time
-    return isinstance(since, (int, float)) and not isinstance(since, bool) and since < math.inf
+    return since is not None and since < math.inf

@@ -241,12 +241,16 @@ class ParkingTest(unittest.TestCase):
         self.change(parkedJobId="job-1")
         self.assert_refused(parking.UNCONFIRMED)
 
-    def test_refused_for_a_background_service_conversation_though_it_is_listed(self):
-        self.change(kind="bg", jobId="job-1")
-        self.assert_refused(parking.UNCONFIRMED)
+    def test_parked_only_where_the_entry_point_says_a_terminal_runs_it_or_says_nothing(self):
+        for entrypoint, reason in (("cli", ""), ("claude-vscode", parking.UNCONFIRMED)):  # none at all: every other test
+            with self.subTest(entrypoint):
+                self.build()
+                self.change(entrypoint=entrypoint)
+                self.assert_refused(reason) if reason else self.assert_parked()
 
     def test_neither_a_tab_left_behind_nor_the_background_conversation_it_shows_is_parked(self):
         self.change(kind="bg", jobId="job-1")
+        self.assert_refused(parking.UNCONFIRMED)  # first with no tab showing it
         self.alive.add(5555)
         self.starts[5555] = STARTED
         self.register(dict(self.entry, pid=5555, sessionId=OTHER, parkedJobId="job-1"), pid=5555)

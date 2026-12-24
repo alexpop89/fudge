@@ -53,7 +53,7 @@ const CONFIG_ROWS = [
 ]
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; open?: Ran; resume?: Ran; copy?: Ran | Error; park?: Ran | (() => Promise<Ran>); unpark?: Ran; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
+type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; open?: Ran; resume?: Ran; copy?: Ran | Error; park?: Ran | (() => Promise<Ran>); unpark?: Ran; missing?: boolean; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
 
 // The engine beneath the plugin: a clock that moves when the test says, and files kept in memory.
 function engine(on: any, read: string, record: Record_ = {}) {
@@ -85,7 +85,7 @@ function engine(on: any, read: string, record: Record_ = {}) {
     files[e.path] = e.text
     return { value: undefined }
   })
-  on('fs.exists', () => ({ value: true }))
+  on('fs.exists', () => ({ value: !record.missing }))
   on('config.list', () => ({ value: CONFIG_ROWS }))
   on('config.set', (_: unknown, e: { key: string; value: number }) => {
     record.sets?.push({ key: e.key, value: e.value })
@@ -369,9 +369,7 @@ test('a Park that is refused shows the reason Fudge gives', async ($, on) => {
 
 test('Park says so when the fudge command is not installed', async ($, on) => {
   const toasts: string[] = []
-  // One handler to an event, so engine()'s "every file exists" is swapped out as it registers.
-  const without = (...args: any[]) => (on as any)(...(args[0] === 'fs.exists' ? ['fs.exists', () => ({ value: false })] : args))
-  engine(without, parkable(ROWS), { toasts })
+  engine(on, parkable(ROWS), { toasts, missing: true })
   await start($)
   const ui = await $.ui.mount(PANE)
 
@@ -582,6 +580,21 @@ test('the search box narrows Older conversations to what matches', async ($, on)
   await ui.input({ key: 'older:search', text: 'release', kind: 'change' })
   expect(await ui.find({ type: 'Button', key: 'older:open:o1' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'older:open:o2' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('the number beside Older conversations leaves out the ones listed above, whatever the search says', async ($, on) => {
+  const list = older(['p', 'draft release notes'], ['o1', 'old checkout fix'])
+  const longer = { ...list, stdout: JSON.stringify({ ...JSON.parse(list.stdout), total: 10 }) } // than the rows it carries
+  engine(on, PARKED, { history: longer }) // `p` and `q` are listed above; of the two this list holds `p` alone
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  const head = async () => (await ui.find({ type: 'Box', key: 'older' }))?.text
+
+  await ui.press({ key: 'older' })
+  expect(await head()).toMatch(/conversations\D*9$/)
+  await ui.input({ key: 'older:search', text: 'nothing like it', kind: 'change' })
+  expect(await head()).toMatch(/conversations\D*9$/)
   await ui.unmount()
 })
 
@@ -979,7 +992,6 @@ test('nothing is parked by itself from a list as old as a limit', { options: { p
   expect(parkRuns(record.runs!)).toEqual([])
 })
 
-// F-PARK-001: automatic parking never delays a session start, a check or a file change; one in flight per Fudge
 test('one park at a time: checks and file changes carry on while it runs, and one that fails says nothing', { options: { park_after_seconds: 7200, park_idle_after_seconds: 60 } }, async ($, on) => {
   let fail: (error: Error) => void = () => {}
   const answers = [new Promise<Ran>((_, reject) => (fail = reject))] // the first park hangs until the test says
@@ -1004,17 +1016,22 @@ test('one park at a time: checks and file changes carry on while it runs, and on
   await ui.unmount()
 })
 
-test('a park that met another one is asked again; any other refusal stands until the conversation finishes again', async ($, on) => {
-  const answers = [answered(2, '', 'Another park is running.'), answered(1, '', 'That conversation has something scheduled.')]
-  const { record, clock } = listing(on, [finished('b', 7)], { park: async () => answers.shift() ?? answered(0) })
+test('a park that met another one is asked again; any other refusal stands until the conversation finishes again or you look at it again', async ($, on) => {
+  const [done, seen] = [finished('b', 7), idle('d', 120)]
+  const answers = [answered(2, '', 'Another park is running.')]
+  const refused = answered(1, '', 'That conversation has something scheduled.')
+  const { record, clock } = listing(on, [done, seen], { park: async () => answers.shift() ?? refused })
+  const asked = () => parkRuns(record.runs!).map(run => run.split('"')[3])
   await start($)
-  await clock.advance(30_000) // seen due, asked, asked again
-  expect(parkRuns(record.runs!)).toHaveLength(2)
+  await clock.advance(60_000) // seen due; b asked, asked again, then d, and no more
+  expect(asked()).toEqual(['b', 'b', 'd'])
+  const again = { ...done, since: done.since + 1 } // only the finish differs
+  record.json = parkable([again, seen])
   await clock.advance(30_000)
-  expect(parkRuns(record.runs!)).toHaveLength(2)
-  record.json = parkable([finished('b', 6.5)]) // another finish
-  await clock.advance(20_000)
-  expect(parkRuns(record.runs!)).toHaveLength(3)
+  expect(asked()).toEqual(['b', 'b', 'd', 'b'])
+  record.json = parkable([again, { ...seen, seen: seen.seen + 1 }]) // only your look differs
+  await clock.advance(30_000)
+  expect(asked()).toEqual(['b', 'b', 'd', 'b', 'd'])
   expect(record.toasts).toEqual([])
 })
 
@@ -1032,13 +1049,45 @@ test('a conversation you looked at between two checks is not parked', async ($, 
   expect(parkRuns(record.runs!)).toEqual(['"--park","b","21600"'])
 })
 
-// F-PARK-021: automatic parking also skips the conversation front.json names, even where this terminal never reported focus
 test('the conversation front.json names is not parked, even where this terminal never reported losing focus', async ($, on) => {
   const front = { [FRONT]: JSON.stringify({ session: 'b', at: NOW_MS }) }
   const { record, clock } = listing(on, [finished('b', 7), finished('c', 7)], { files: front })
   await start($)
   await clock.advance(40_000)
   expect(parkRuns(record.runs!)).toEqual(['"--park","c","21600"'])
+})
+
+test('once session.start says a person is there, only a /clear or a /resume puts the new conversation in front.json, also with no focus ever reported, and a failed write of front.json fails no hook', async ($, on) => {
+  const record: Record_ = {}
+  engine(on, cache('working'), record)
+  const named = () => record.files![FRONT] && JSON.parse(record.files![FRONT]!).session
+  // The hook's input names the new conversation. At a /resume, `$.session.id()` still answers the old one until it has run.
+  const becomes = async (conversation: string, source: 'startup' | 'resume' | 'clear' | 'compact' | 'fork') => {
+    if (source !== 'resume') record.own = conversation
+    const hooked = (await $.classic.SessionStart({ source, session_id: conversation })) as { watchPaths?: string[] }
+    record.own = conversation
+    return hooked
+  }
+  record.files![FRONT] = JSON.stringify({ session: 'elsewhere', at: NOW_MS })
+  // No session.start yet: a headless `claude -p --resume` raises this hook before it says nobody is there.
+  expect((await becomes('headless', 'resume')).watchPaths).toBeTruthy()
+  expect(named()).toBe('elsewhere')
+  await start($) // no focus report: what the hook finds after a real /clear, which empties the plugin's atoms
+  await becomes('cleared', 'clear')
+  expect(named()).toBe('cleared')
+  await becomes('resumed', 'resume')
+  expect(named()).toBe('resumed')
+
+  const band = await $.ui.mount(BAND) // a terminal that never reports focus leaves a split saying it has it
+  record.files![FRONT] = JSON.stringify({ session: 'elsewhere', at: NOW_MS })
+  for (const source of ['compact', 'startup', 'fork'] as const) await becomes('other', source)
+  expect(named()).toBe('elsewhere')
+
+  let reads = 0 // the hook's first read of the environment is for front.json's path
+  Object.defineProperty(record, 'env', { get: () => { if (reads++ === 0) throw new Error('no HOME'); return undefined } })
+  expect((await becomes('unwritten', 'clear')).watchPaths).toBeTruthy()
+  expect(named()).toBe('elsewhere') // the write did fail
+  await band.unmount()
 })
 
 test('a Fudge whose tab is in the back parks nothing until you come back to it', async ($, on) => {
@@ -1089,7 +1138,6 @@ test('without the iTerm2 panel, a session that finishes while you look at it is 
 
 const SEEN_OWN = `${HOME}/.cache/claude-projects/seen/own-session.json`
 
-// F-PARK-021: `away` is written only when this split has reported losing focus
 test('coming to this split and leaving it each record your look, and leaving says you are away', async ($, on) => {
   const record: Record_ = {}
   const clock = engine(on, cache('working'), record)
@@ -1109,17 +1157,15 @@ test('coming to this split and leaving it each record your look, and leaving say
   expect(look()).toBeUndefined()
 })
 
-const minutesAgo = (minutes: number) => NOW_MS / 1000 - minutes * 60
 // `leaves`: you went to another app first, which no other split hears of, so front.json still names this one.
 for (const [which, renews, row, leaves, itermPanel, options] of [
-  ['idle and was looked at 31 minutes ago, you elsewhere', true, { status: 'idle', seen: minutesAgo(31) }, true, true, {}],
-  ['idle and was looked at 29 minutes ago', false, { status: 'idle', seen: minutesAgo(29) }, true, true, {}],
-  ['idle and was looked at 31 minutes ago, under a 2 hour limit', false, { status: 'idle', seen: minutesAgo(31) }, true, true, { park_idle_after_seconds: 7200 }],
+  ['idle and was looked at 31 minutes ago, you elsewhere', true, { status: 'idle', seen: ago(31 * 60) }, true, true, {}],
+  ['idle and was looked at 29 minutes ago', false, { status: 'idle', seen: ago(29 * 60) }, true, true, {}],
+  ['idle and was looked at 31 minutes ago, under a 2 hour limit', false, { status: 'idle', seen: ago(31 * 60) }, true, true, { park_idle_after_seconds: 7200 }],
   ['idle and listed with no look, by an older fudge', false, { status: 'idle' }, true, true, {}],
-  ['finished, you there and the iTerm2 panel running', false, { status: 'done', seen: minutesAgo(31) }, false, true, {}],
-  ['finished, you elsewhere and no iTerm2 panel', false, { status: 'done', seen: minutesAgo(31) }, true, false, {}],
+  ['finished, you there and the iTerm2 panel running', false, { status: 'done', seen: ago(31 * 60) }, false, true, {}],
+  ['finished, you elsewhere and no iTerm2 panel', false, { status: 'done', seen: ago(31 * 60) }, true, false, {}],
 ] as const) {
-  // F-PARK-021: `away` is written only when this split has reported losing focus
   test(`the check ${renews ? 'renews' : 'leaves'} the look of your own conversation when it is ${which}`, { options }, async ($, on) => {
     const list = JSON.stringify({ at: NOW_MS / 1000, iterm_panel: itermPanel, projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: [{ ...session('own-session', 'add rate limiting', 'idle'), ...row }] }], usage: null })
     const record: Record_ = { runs: [], json: list }
@@ -1162,6 +1208,14 @@ test('a headless claude -p run in a split (a hook\'s or another plugin\'s) shows
   const { [`${HOME}/.cache/claude-projects/pane-state.json`]: _, ...after } = record.files!
   const { [`${HOME}/.cache/claude-projects/pane-state.json`]: __, ...was } = JSON.parse(before)
   expect(after).toEqual(was)
+})
+
+test('a file change that comes before session.start says who is there is still checked', async ($, on) => {
+  const record: Record_ = { runs: [] }
+  const clock = engine(on, cache('working'), record)
+  await clock.advance(2_000) // the cache is now older than the change below, so a check has to rebuild it
+  await fileChanged($, `${STATUS}/b.json`)
+  expect(jsonRuns(record.runs!)).toBe(1)
 })
 
 test('a split\'s record that something else overwrote is put right on the next check', async ($, on) => {

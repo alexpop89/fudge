@@ -26,8 +26,12 @@ export async function noticeFocus($: $, isFocused: boolean): Promise<boolean> {
   await update($, focused, () => isFocused)
   await markOwnSeen($) // you came or you left: either way you were here until now
   if (!isFocused) await update($, knowsFocus, () => true)
-  if (isFocused) await $.fs.write(await frontPath($), JSON.stringify({ session: await $.session.id(), tab: located()?.tab ?? null, at: await $.clock.now() })).catch(() => undefined)
+  if (isFocused) await writeFront($, await $.session.id())
   return isFocused
+}
+
+export async function writeFront($: $, session: string): Promise<void> {
+  await $.fs.write(await frontPath($), JSON.stringify({ session, tab: located()?.tab ?? null, at: await $.clock.now() })).catch(() => undefined)
 }
 
 // Whether this Fudge should keep up: its split has focus, its tab holds the split that has, or it can't tell.
@@ -56,7 +60,6 @@ export async function mayBeLooking($: $): Promise<boolean> {
 // Records a look at the conversation this Fudge sits in; every such mark is made here. Fudge parks an idle one by
 // itself only where the look carries `away` (seen_store.py `away`, in epoch seconds like `at`), so a mark made while
 // you may be looking leaves it out.
-// F-PARK-021: `away` is written only when this split has reported losing focus
 export async function markOwnSeen($: $): Promise<void> {
   try {
     const at = (await $.clock.now()) / 1000

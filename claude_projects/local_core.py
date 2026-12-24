@@ -30,6 +30,11 @@ from .wiring import unpinned
 UNKNOWN_CONVERSATION = "Can't find that conversation."
 
 
+def resume_problem(found) -> str:
+    """Why the conversation whose transcript read gave `found` can't be opened again, or ""."""
+    return (folder_problem(found[0].cwd) or "") if found else UNKNOWN_CONVERSATION
+
+
 @dataclass(frozen=True)
 class LocalPaths:
     registry: Path = REGISTRY_DIR
@@ -79,7 +84,7 @@ class LocalCore:
         if conversation_id in self._registry.live_session_ids():
             return "", ALREADY_OPEN
         found = self._transcripts.get(conversation_id)
-        problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION
+        problem = resume_problem(found)
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
     def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:

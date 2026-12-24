@@ -23,7 +23,9 @@ ENDED_PID = 999  # no registry file and never alive: the process Fudge asked to 
 HEADLESS_PID = 4343
 
 
-class BuildSnapshotTest(unittest.TestCase):
+class SnapshotHome(unittest.TestCase):
+    """A home of its own, with one open conversation, one pinned and one more. It has no tests."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
@@ -42,6 +44,8 @@ class BuildSnapshotTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+
+class BuildSnapshotTest(SnapshotHome):
     def test_open_sessions_and_pinned_conversations_with_their_titles(self):
         snapshot = build_snapshot(self.paths, alive=lambda pid: pid == 4242)
         rows = [(s["name"], s["status"], "seen" in s) for p in snapshot["projects"] for s in p["sessions"]]
@@ -65,7 +69,7 @@ class BuildSnapshotTest(unittest.TestCase):
         self.assertEqual(sorted(read), sorted([LIVE, PINNED]))
 
 
-class ParkedRowsTest(BuildSnapshotTest):
+class ParkedRowsTest(SnapshotHome):
     def seen_at(self, conversation_id, at):
         SeenStore(self.paths.seen, clock=lambda: at).mark(conversation_id)
 
@@ -170,7 +174,7 @@ class ParkedRowsTest(BuildSnapshotTest):
         self.assertEqual(self.unpark(PINNED), 0)  # it has no record
 
 
-class ResumeCommandTest(BuildSnapshotTest):
+class ResumeCommandTest(SnapshotHome):
     def resume(self, session_id):
         return resume_command(session_id, self.paths, alive=lambda pid: pid == 4242)
 
@@ -185,7 +189,7 @@ class ResumeCommandTest(BuildSnapshotTest):
         self.assertEqual(self.resume("../x"), ("", "Can't find that conversation."))
 
 
-class PrintHistoryTest(BuildSnapshotTest):
+class PrintHistoryTest(SnapshotHome):
     def test_older_conversations_leave_out_open_and_pinned_ones_and_are_cached_for_other_sessions(self):
         path, out = Path(self.tmp.name) / "pane-history.json", io.StringIO()
         with redirect_stdout(out):
@@ -195,10 +199,8 @@ class PrintHistoryTest(BuildSnapshotTest):
         self.assertEqual(json.loads(path.read_text())["conversations"], printed["conversations"])
 
 
-class MovedConversationTest(unittest.TestCase):
+class MovedConversationTest(SnapshotHome):
     """PINNED was open in a terminal, then moved to the background as NEW; its process stays in its tab, idle."""
-
-    setUp, tearDown = BuildSnapshotTest.setUp, BuildSnapshotTest.tearDown
 
     def move(self):
         moved = {"type": "continued-in", "sessionId": PINNED, "continuedInSessionId": OTHER}
@@ -249,6 +251,11 @@ class UnparkScriptTest(unittest.TestCase):
             self.assertEqual(self.listed(home), [OTHER])
             self.assertEqual(self.fudge(home, "--unpark", OTHER).returncode, 0)
             self.assertEqual(self.listed(home), [])
+
+    def test_park_is_routed_to_parking_which_finds_nothing_open_in_an_empty_home(self):
+        with tempfile.TemporaryDirectory() as home:
+            ran = self.fudge(home, "--park", OTHER, "0")
+            self.assertEqual((ran.returncode, ran.stderr.strip()), (1, "That conversation isn't open."))
 
 
 class WriteCacheTest(unittest.TestCase):
