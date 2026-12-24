@@ -14,7 +14,7 @@ class TuiTextTest(unittest.TestCase):
         self.assertEqual(clip("日本語のタイトル", 5), "日本…")
         self.assertEqual(clip("anything", 0), "")
 
-    def test_age_like_the_web_panel(self):
+    def test_age_like_the_claude_code_pane(self):
         now = 10_000_000.0
         self.assertEqual([age(now - s, now) for s in (5, 300, 7200, 259200)], ["now", "5m", "2h", "3d"])
 

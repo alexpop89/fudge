@@ -1,5 +1,5 @@
 """What the terminal panel does on the Mac outside the terminal: notifications, the clipboard, and spotting the
-iTerm2 panel (so the two never notify twice for the same session)."""
+iTerm2 script (so the two never notify twice for the same session)."""
 from __future__ import annotations
 
 import socket
@@ -27,7 +27,7 @@ def copy(text: str, run: Callable = subprocess.run) -> bool:
         return False
 
 
-def iterm_panel_running(address: PanelAddress = PanelAddress()) -> bool:
+def iterm_script_running(address: PanelAddress = PanelAddress()) -> bool:
     port, _ = address.load()
     if not port:
         return False

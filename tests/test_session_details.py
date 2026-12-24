@@ -13,7 +13,7 @@ from claude_projects.view_model import SessionSnapshot
 from tests.support import SID, FakeRegistry, FakeStore, end_notice, write_transcript
 
 OLD, NEW, BUILD, GONE = (f"{digit * 8}-{digit * 4}-4{digit * 3}-8{digit * 3}-{digit * 12}" for digit in "1234")
-SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", "⌘1", pid=42)
+SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", pid=42)
 USER_ENTRY = {"status": "busy", "cwd": "/p/pawpy", "name": "pawpy general fixes", "nameSource": "user"}
 
 

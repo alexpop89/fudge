@@ -1,4 +1,4 @@
-"""Per-iTerm2-session Claude status files, shared by the hook and the panel."""
+"""Claude status files, one per iTerm2 session and one per conversation, shared by the hook and the panel."""
 from __future__ import annotations
 
 import contextlib

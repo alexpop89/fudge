@@ -39,8 +39,8 @@ class RegistrySessionSourceTest(unittest.TestCase):
     def test_every_running_session_oldest_first_titled_from_its_transcript(self):
         registry = FakeRegistry((9, entry(B, 200, name="webapp-b1")), (7, entry(A, 100)))
         snapshots = RegistrySessionSource(registry, FakeTranscripts(**{A: "Fix login redirect"})).snapshots()
-        self.assertEqual(snapshots, [SessionSnapshot(A, "Fix login redirect", "/p/webapp", "", 7),
-                                     SessionSnapshot(B, "webapp-b1", "/p/webapp", "", 9)])
+        self.assertEqual(snapshots, [SessionSnapshot(A, "Fix login redirect", "/p/webapp", 7),
+                                     SessionSnapshot(B, "webapp-b1", "/p/webapp", 9)])
 
     def test_skips_headless_runs_and_malformed_ids(self):
         # Background `claude -p` runs (Hippo's memory extraction, Fudge's own naming) register as interactive, but

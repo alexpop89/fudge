@@ -1,9 +1,7 @@
 """Per-session actions on iTerm2: focus, read the screen, type text (duck-typed against iterm2.App)."""
 from __future__ import annotations
 
-from typing import List, Optional
-
-from .iterm_source import as_pid
+from typing import List
 
 
 class SessionGone(Exception):
@@ -20,9 +18,6 @@ class ItermTerminal:
             return False
         await session.async_activate(select_tab=True, order_window_front=True)
         return True
-
-    async def pid_of(self, session_id: str) -> Optional[int]:
-        return as_pid(await self._session(session_id).async_get_variable("jobPid"))
 
     async def screen_lines(self, session_id: str) -> List[str]:
         contents = await self._session(session_id).async_get_screen_contents()

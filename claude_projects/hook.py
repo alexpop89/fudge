@@ -63,7 +63,8 @@ def attended(env: Mapping[str, str]) -> bool:
 
 
 def session_keys(payload: dict, env: Mapping[str, str]) -> List[str]:
-    """iTerm2's session id for the toolbelt panel, and Claude's own for the terminal panel, which sees every terminal."""
+    """iTerm2's session id for the iTerm2 script, and Claude's own for the pane and the terminal panel, which see every
+    terminal."""
     claude_id = payload.get("session_id")
     keys = [iterm_session_guid(env), claude_id if is_session_id(claude_id) else None]
     return [key for key in keys if key]

@@ -22,7 +22,7 @@ export type Snapshot = {
   at: number
   projects: Project[]
   usage: { as_of: number; limits: Limit[] } | null
-  iterm_panel?: boolean // whether iTerm2's own Fudge panel is running
+  iterm_panel?: boolean // whether the Fudge iTerm2 script is running (the field keeps its old name: older copies read it)
   can_park?: boolean // whether the installed fudge takes `--park`; an older one sends nothing
 }
 

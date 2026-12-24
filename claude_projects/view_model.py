@@ -18,7 +18,6 @@ class SessionSnapshot:
     session_id: str
     name: str
     cwd: str
-    shortcut: str = ""
     pid: Optional[int] = None
     attached: str = ""  # the background session it is attached to, whose conversation it shows
 
@@ -40,7 +39,7 @@ class ViewBuilder:
 
     def _row(self, order: int, snapshot: SessionSnapshot) -> Tuple[str, dict]:
         details = self._details.details_for(snapshot)
-        row = {"id": snapshot.session_id, "name": details.name, "shortcut": snapshot.shortcut, "order": order}
+        row = {"id": snapshot.session_id, "name": details.name, "order": order}
         row.update(status=details.status, since=details.since, agents=list(details.agents),
                    conversation=details.conversation_id, pinned=self._pinned.is_pinned(details.conversation_id))
         return self._resolver.root_for(details.project_dir), row

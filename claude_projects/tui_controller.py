@@ -15,8 +15,8 @@ _LIVE, _RESUMABLE = ("s", "n", "f"), ("c", "o")
 
 
 class Controller:
-    """core: LocalCore (or a fake). effects: copy(text), notify(message), iterm_panel_running(), focus(conversation) -> ""
-    or why not, open(conversation) -> "" or why not; both answer None when only an iTerm2 panel could and there's none."""
+    """core: LocalCore (or a fake). effects: copy(text), notify(message), iterm_script_running(), focus(conversation) -> ""
+    or why not, open(conversation) -> "" or why not; both answer None when only the iTerm2 script could and there's none."""
 
     def __init__(self, core, effects, clock: Callable[[], float] = time.time):
         self.ui, self.running, self.message = Ui(), True, ""
@@ -90,14 +90,14 @@ class Controller:
         if done:
             self._core.mark_seen(conversation)
             self._refresh_state()
-        problem = self._effects.focus(conversation)  # through the iTerm2 panel, which knows the session's tab
-        if problem is None:  # it runs in the background and there's no panel to open it with: hand out its command
+        problem = self._effects.focus(conversation)  # through the iTerm2 script, which knows the session's tab
+        if problem is None:  # it runs in the background and there's no script to open it with: hand out its command
             return self._resume(conversation)
         if problem:
             self._say("Marked as seen." if done else problem)
 
     def _resume(self, conversation_id: str) -> None:
-        opened = self._effects.open(conversation_id)  # a new iTerm2 tab, when the iTerm2 panel is there to open it
+        opened = self._effects.open(conversation_id)  # a new iTerm2 tab, when the iTerm2 script is there to open it
         if opened is not None:
             return self._say(opened or "Opened in a new iTerm2 tab.")
         command, problem = self._core.resume_command(conversation_id)
@@ -142,5 +142,5 @@ class Controller:
         self.message, self._message_at = text, self._clock()
 
     async def _notify(self, session_id: str, message: str) -> None:
-        if self._core.should_notify(session_id, self._effects.iterm_panel_running()):
+        if self._core.should_notify(session_id, self._effects.iterm_script_running()):
             self._effects.notify(message)

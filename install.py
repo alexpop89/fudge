@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Installs the Fudge panel. Pass --uninstall to remove it."""
+"""Installs Fudge. Pass --uninstall to remove it."""
 import sys
 from pathlib import Path
 

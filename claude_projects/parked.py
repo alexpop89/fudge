@@ -77,7 +77,7 @@ class ParkedConversations:
     def _row(self, order: int, conversation_id: str, record: dict) -> Tuple[str, dict]:
         row = {"id": conversation_id, "conversation": conversation_id, "name": record["name"], "status": CLOSED,
                "parked": True, "pinned": self.is_pinned(conversation_id), "since": record["since"],
-               "updated": int(record["since"]), "shortcut": "", "order": _CLOSED_ORDER + order, "agents": []}
+               "updated": int(record["since"]), "order": _CLOSED_ORDER + order, "agents": []}
         return self._resolver.root_for(record["project_dir"]), row
 
 

@@ -1,8 +1,8 @@
-"""Keeps Fudge on the latest code, for its two long-running users: the iTerm2 panel's script and the `fudge` view.
+"""Keeps Fudge on the latest code, for its two long-running users: the iTerm2 script and the `fudge` view.
 
 Every two minutes: pull what was pushed (only when the folder holds an .auto-update file), then restart if the
 checkout moved since this process started, whether by that pull or by a commit made here. An update may add
-hook events, so the panel's fresh start registers any that are missing.
+hook events, so the script's fresh start registers any that are missing.
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ async def check_once(git, started: str, restart: Callable[[], Awaitable[None]]) 
 
 
 async def restart(server) -> None:
-    """Frees the port first, so the new copy takes the same address and the open panel reloads itself."""
+    """Frees the port first, so the new copy takes the same address."""
     await server.close()
     subprocess.Popen(["/usr/bin/osascript", "-e", f'tell application "iTerm2" to launch API script named "{AUTOLAUNCH.name}"'])
     os._exit(0)  # the new copy is starting; nothing here needs a clean shutdown

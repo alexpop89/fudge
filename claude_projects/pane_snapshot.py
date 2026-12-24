@@ -17,7 +17,7 @@ from typing import Callable, Optional
 from .claude_registry import ClaudeRegistry, attach_command, pid_alive
 from .events import DONE, IDLE
 from .history_index import DirectTranscripts
-from .desktop import iterm_panel_running
+from .desktop import iterm_script_running
 from .local_core import LocalCore, LocalPaths, resume_problem
 from .moves import FollowingRegistry
 from .parked import ParkedConversations, ParkStore
@@ -110,7 +110,8 @@ def write_cache(snapshot: dict, path: Path = CACHE_FILE, clock: Callable[[], flo
 
 
 def print_snapshot() -> None:
-    snapshot = dict(build_snapshot(), iterm_panel=iterm_panel_running())  # the pane stays closed while iTerm2 has its panel
+    # the pane reads iTerm2's tab map, and leaves the front conversation's seen mark to the script, only while it runs
+    snapshot = dict(build_snapshot(), iterm_panel=iterm_script_running())
     write_cache(snapshot)
     json.dump(snapshot, sys.stdout)
 

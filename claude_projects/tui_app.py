@@ -12,7 +12,7 @@ import sys
 import threading
 from typing import Optional, Sequence
 
-from .desktop import copy, iterm_panel_running, notify
+from .desktop import copy, iterm_script_running, notify
 from .iterm_bridge import NOT_RUNNING, focus_session, open_conversation
 from .local_core import LocalCore
 from .self_update import watch_for_updates
@@ -28,7 +28,7 @@ _DIM = ("muted", "idle", "unknown", "closed")
 
 
 class Effects:
-    copy, notify, iterm_panel_running = staticmethod(copy), staticmethod(notify), staticmethod(iterm_panel_running)
+    copy, notify, iterm_script_running = staticmethod(copy), staticmethod(notify), staticmethod(iterm_script_running)
     focus = staticmethod(focus_session)
 
     @staticmethod

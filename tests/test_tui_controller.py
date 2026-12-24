@@ -32,14 +32,14 @@ class FakeCore:
     def resume_command(self, conversation_id):
         return (f"claude --resume {conversation_id}", "") if conversation_id != "o2" else ("", "That conversation is already open.")
 
-    def should_notify(self, session_id, iterm_panel_running):
+    def should_notify(self, session_id, iterm_script_running):
         return self.notify_ok
 
 
 class FakeEffects:
     def __init__(self):
         self.copied, self.notified, self.focused, self.opened = [], [], [], []
-        self.focus_problem, self.open_answer = "The Fudge iTerm2 panel isn't running.", None
+        self.focus_problem, self.open_answer = "The Fudge iTerm2 script isn't running.", None
 
     def focus(self, conversation):
         self.focused.append(conversation)
@@ -56,7 +56,7 @@ class FakeEffects:
     def notify(self, message):
         self.notified.append(message)
 
-    def iterm_panel_running(self):
+    def iterm_script_running(self):
         return False
 
 
@@ -94,12 +94,12 @@ class ControllerTest(unittest.TestCase):
         self.keys("enter")
         self.assertEqual(self.app.message, "That session is no longer open.")
 
-    def test_a_background_conversation_with_no_iterm_panel_gets_its_command_copied(self):
+    def test_a_background_conversation_with_no_iterm_script_gets_its_command_copied(self):
         self.effects.focus_problem = None
         self.keys("click:s:b", "enter")
         self.assertEqual(self.effects.copied, ["claude --resume conv-b"])  # whatever the core says reopens it
 
-    def test_enter_on_a_closed_conversation_opens_it_in_a_new_iterm_tab_when_the_panel_runs(self):
+    def test_enter_on_a_closed_conversation_opens_it_in_a_new_iterm_tab_when_the_script_runs(self):
         self.effects.open_answer = ""
         self.app.key("double:c:old")
         self.assertEqual((self.effects.opened, self.effects.copied, self.app.message), (["old"], [], "Opened in a new iTerm2 tab."))
@@ -137,7 +137,7 @@ class ControllerTest(unittest.TestCase):
         self.keys("escape", "char:q")
         self.assertFalse(self.app.running)
 
-    def test_notifies_when_a_session_starts_waiting_unless_the_iterm_panel_has_it(self):
+    def test_notifies_when_a_session_starts_waiting_unless_the_iterm_script_has_it(self):
         self.core.projects[0]["sessions"][1] = session("b", "waiting")
         self.now[0] += 2
         self.app.tick()

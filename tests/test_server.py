@@ -2,18 +2,15 @@ import asyncio
 import json
 import unittest
 
-from claude_projects.server import Asset, PanelServer, Routes
-from tests.support import http_request
-
-SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
+from claude_projects.server import PanelServer, Routes
+from tests.support import SID, http_request
 
 
 class PanelServerTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.focused, self.renamed, self.resumed, self.state_error, self.pins = [], [], [], None, []
+        self.focused, self.resumed, self.state_error = [], [], None
         self.resume_result = {"ok": True}
-        assets = {"": Asset("text/html; charset=utf-8", b"<p>page</p>"), "panel.css": Asset("text/css", b"p{}")}
-        self.server_routes = Routes(assets, self._state, self._focus, self._rename, self._history, self._resume, self._pin)
+        self.server_routes = Routes(self._state, self._focus, self._resume)
         self.server = PanelServer(self.server_routes, token="tok")
         self.base = await self.server.start()
 
@@ -29,31 +26,9 @@ class PanelServerTest(unittest.IsolatedAsyncioTestCase):
         self.focused.append(session_id)
         return session_id == "known"
 
-    async def _rename(self, session_id, name):
-        self.renamed.append((session_id, name))
-        return {"ok": True, "name": name} if name else {"ok": False, "error": "The name can't be empty."}
-
-    async def _history(self):
-        return {"conversations": [{"id": SID}], "total": 1, "limit": 200}
-
     async def _resume(self, session_id):
         self.resumed.append(session_id)
         return self.resume_result
-
-    async def _pin(self, session_id, pinned):
-        self.pins.append((session_id, pinned))
-
-    async def test_pin_and_unpin_a_conversation(self):
-        for on, pinned in (("1", True), ("0", False)):
-            status, _, _ = await http_request(f"{self.base}pin?id={SID}&on={on}", method="POST")
-            self.assertEqual(status, 204)
-        self.assertEqual(self.pins, [(SID, True), (SID, False)])
-
-    async def test_pin_rejects_bad_ids_or_switches_without_calling_it(self):
-        for query in ("id=../x&on=1", f"id={SID}&on=yes", f"id={SID}"):
-            status, _, _ = await http_request(f"{self.base}pin?{query}", method="POST")
-            self.assertEqual(status, 400)
-        self.assertEqual(self.pins, [])
 
     async def test_url_is_localhost_with_token(self):
         self.assertRegex(self.base, r"^http://127\.0\.0\.1:\d+/tok/$")
@@ -72,12 +47,6 @@ class PanelServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(f":{taken}/", await other.start(taken))
         await other.close()
 
-    async def test_serves_page_and_assets(self):
-        for path, kind, body in (("", "text/html; charset=utf-8", b"<p>page</p>"), ("panel.css", "text/css", b"p{}")):
-            with self.subTest(path=path):
-                status, headers, received = await http_request(self.base + path)
-                self.assertEqual((status, headers["Content-Type"], received), (200, kind, body))
-
     async def test_state_is_uncached_json(self):
         status, headers, body = await http_request(self.base + "state")
         self.assertEqual((status, headers["Cache-Control"], json.loads(body)), (200, "no-store", {"projects": [{"label": "pawpy"}]}))
@@ -94,28 +63,10 @@ class PanelServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.focused, [])
 
     async def test_actions_require_post(self):
-        for path in ("focus?id=known", "rename?id=s1&name=x", f"resume?id={SID}"):
+        for path in ("focus?id=known", f"resume?id={SID}"):
             with self.subTest(path=path):
                 self.assertEqual((await http_request(self.base + path))[0], 404)
-        self.assertEqual((self.focused, self.renamed, self.resumed), ([], [], []))
-
-    async def test_rename_decodes_the_name(self):
-        status, headers, body = await http_request(self.base + "rename?id=s1&name=pawpy+sleep+%E2%9C%A8", "POST")
-        self.assertEqual((status, headers["Content-Type"]), (200, "application/json"))
-        self.assertEqual((json.loads(body), self.renamed), ({"ok": True, "name": "pawpy sleep ✨"}, [("s1", "pawpy sleep ✨")]))
-
-    async def test_refused_rename_is_409_with_reason(self):
-        status, _, body = await http_request(self.base + "rename?id=s1&name=", "POST")
-        self.assertEqual((status, json.loads(body)), (409, {"ok": False, "error": "The name can't be empty."}))
-
-    async def test_rename_without_id(self):
-        self.assertEqual((await http_request(self.base + "rename?name=x", "POST"))[0], 400)
-        self.assertEqual(self.renamed, [])
-
-    async def test_history_is_uncached_json(self):
-        status, headers, body = await http_request(self.base + "history")
-        self.assertEqual((status, headers["Cache-Control"], headers["Content-Type"]), (200, "no-store", "application/json"))
-        self.assertEqual(json.loads(body)["total"], 1)
+        self.assertEqual((self.focused, self.resumed), ([], []))
 
     async def test_resume_opens_a_valid_id(self):
         status, headers, body = await http_request(self.base + f"resume?id={SID}", "POST")
@@ -141,8 +92,12 @@ class PanelServerTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(url=url):
                 self.assertEqual((await http_request(url))[0], 403)
 
-    async def test_unknown_path(self):
-        self.assertEqual((await http_request(self.base + "nope.js"))[0], 404)
+    async def test_unknown_path_and_what_the_old_page_asked_for_are_404(self):
+        """An old page left open in iTerm2's toolbelt asks for these, and is done once it is told no."""
+        for method, path in (("GET", "nope.js"), ("GET", ""), ("GET", "history"), ("POST", "rename?id=s1&name=x"),
+                             ("POST", f"pin?id={SID}&on=1")):
+            with self.subTest(method=method, path=path):
+                self.assertEqual((await http_request(self.base + path, method))[0], 404)
 
     async def test_state_failure_is_500_and_server_keeps_serving(self):
         self.state_error = RuntimeError("iTerm2 went away")

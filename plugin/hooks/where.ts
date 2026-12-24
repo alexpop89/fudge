@@ -8,13 +8,13 @@ import { settings } from './settings'
 // closes, and highlights the conversation you're in. Each terminal says it its own way:
 //   tmux     its panes, asked directly; first, since inside tmux the splits are tmux's, whatever terminal draws it
 //   WezTerm  `wezterm cli list`
-//   iTerm2   the map the Fudge iTerm2 panel writes while it runs
+//   iTerm2   the map the Fudge iTerm2 script writes while it runs
 // Elsewhere it can't be asked (Terminal.app has no splits; Ghostty, Warp and VS Code have no way to ask), and Fudge
 // falls back: every new session opens it, and none hands it on.
 
 export type Split = { id: string; left: number; top: number; right: number; bottom: number }
 export type Where = { tab: string; me: string; active: string | null; splits: Split[] }
-// 'pending': the iTerm2 panel runs but hasn't mapped this brand-new split yet; it will within a tick or two.
+// 'pending': the iTerm2 script runs but hasn't mapped this brand-new split yet; it will within a tick or two.
 export type Found = Where | 'pending' | null
 
 type $ = EngineInterface
@@ -22,8 +22,8 @@ type $ = EngineInterface
 let here: Found = null // as of the last poll: the handoff check reads it every second, and mustn't spawn tmux to
 
 // Each adapter answers undefined when its terminal isn't the one this session runs in.
-export async function locate($: $, panelRunning: boolean): Promise<Found> {
-  here = (await tmux($)) ?? (await wezterm($)) ?? (await iterm($, panelRunning)) ?? null
+export async function locate($: $, scriptRunning: boolean): Promise<Found> {
+  here = (await tmux($)) ?? (await wezterm($)) ?? (await iterm($, scriptRunning)) ?? null
   return here
 }
 
@@ -61,13 +61,13 @@ async function wezterm($: $): Promise<Found | undefined> {
 
 type ItermLayout = { tabs?: Record<string, string>; places?: Record<string, Omit<Split, 'id'>>; active?: Record<string, string> }
 
-// The panel writes the map every tick and stops when it stops, so a map with no panel running is a stale one.
-async function iterm($: $, panelRunning: boolean): Promise<Found | undefined> {
+// The script writes the map every tick and stops when it stops, so a map with no script running is a stale one.
+async function iterm($: $, scriptRunning: boolean): Promise<Found | undefined> {
   const guid = ((await $.env.get('ITERM_SESSION_ID')) ?? '').split(':')[1]
   if (!guid) return undefined
-  const layout = panelRunning ? await readJson<ItermLayout>($, `${await tabsDir($)}/layout.json`) : null
+  const layout = scriptRunning ? await readJson<ItermLayout>($, `${await tabsDir($)}/layout.json`) : null
   const tab = layout?.tabs?.[guid]
-  if (typeof tab !== 'string') return panelRunning ? 'pending' : null
+  if (typeof tab !== 'string') return scriptRunning ? 'pending' : null
   const ids = Object.keys(layout!.tabs!).filter(id => layout!.tabs![id] === tab)
   const unplaced = { left: 0, top: 0, right: 0, bottom: 0 } // a split iTerm2 hasn't laid out yet
   return { tab: `iterm${tab}`, me: guid, active: layout!.active?.[tab] ?? null, splits: ids.map(id => ({ id, ...(layout!.places?.[id] ?? unplaced) })) }

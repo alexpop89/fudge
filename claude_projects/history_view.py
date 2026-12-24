@@ -26,3 +26,10 @@ class HistoryView:
         label, path = self._labeller.describe(conversation.cwd)
         return {"id": conversation.session_id, "title": conversation.title, "prompt": conversation.prompt,
                 "label": label, "path": path, "updated": int(mtime)}
+
+
+def unpinned(history: dict, pinned) -> dict:
+    """Pinned conversations live under their project, so Older conversations leaves them out."""
+    # shortcut: pins beyond the listed 200 aren't subtracted from the total; filter in HistoryView if that matters.
+    rows = [row for row in history["conversations"] if row["id"] not in pinned]
+    return dict(history, conversations=rows, total=history["total"] - (len(history["conversations"]) - len(rows)))

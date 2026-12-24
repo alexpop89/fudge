@@ -1,8 +1,9 @@
-"""Lets the Claude Code pane and the terminal panel drive iTerm2 through the running iTerm2 panel: switch to a
-session's tab, or open a closed conversation in a new tab. The panel's server does all of it; this only asks, over
+"""Lets the Claude Code pane and the terminal panel drive iTerm2 through the running iTerm2 script: switch to a
+session's tab, or open a closed conversation in a new tab. The script's server does all of it; this only asks, over
 localhost, and reads Claude Code's registry to know which conversations the background service runs."""
 from __future__ import annotations
 
+import http.client
 import json
 import sys
 import urllib.error
@@ -14,7 +15,7 @@ from typing import Optional, Tuple
 from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry
 from .panel_address import PanelAddress
 
-NOT_RUNNING = "The Fudge iTerm2 panel isn't running."
+NOT_RUNNING = "The Fudge iTerm2 script isn't running."
 NOT_IN_ITERM = "That session isn't running in iTerm2, so Fudge can't switch to it."
 GONE = "That session is no longer open."
 _TIMEOUT = 5
@@ -23,7 +24,7 @@ _LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localho
 
 def focus_session(claude_id: str, address: PanelAddress = PanelAddress(), registry: Path = REGISTRY_DIR) -> Optional[str]:
     """"" when iTerm2 switched to the session's tab (or opened one for a background conversation), else why not.
-    None: a background conversation and no iTerm2 panel to type its command, so the caller hands that out. The panel
+    None: a background conversation and no iTerm2 script to type its command, so the caller hands that out. The script
     knows which tab shows what."""
     status, state = _call(address, "GET", "state")
     tab = next((row["id"] for project in state.get("projects", []) for row in project.get("sessions", [])
@@ -37,7 +38,7 @@ def focus_session(claude_id: str, address: PanelAddress = PanelAddress(), regist
 
 
 def open_conversation(conversation_id: str, address: PanelAddress = PanelAddress()) -> str:
-    """"" when iTerm2 opened it in a new tab, else why not (NOT_RUNNING when there's no iTerm2 panel to ask)."""
+    """"" when iTerm2 opened it in a new tab, else why not (NOT_RUNNING when there's no iTerm2 script to ask)."""
     status, body = _call(address, "POST", "resume", {"id": conversation_id})
     if status in (200, 0):
         return "" if status else NOT_RUNNING
@@ -55,7 +56,7 @@ def _call(address: PanelAddress, method: str, route: str, params: Optional[dict]
             return response.status, _json(response.read())
     except urllib.error.HTTPError as error:
         return error.code, _json(error.read())
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, OSError, http.client.HTTPException):  # the last: another program answers on the port
         return 0, {}
 
 
@@ -74,7 +75,7 @@ def cli_focus(claude_id: str) -> int:
 
 
 def cli_open(conversation_id: str) -> int:
-    """Exit 2 when no iTerm2 panel is running, so the pane can fall back to copying the resume command."""
+    """Exit 2 when no iTerm2 script is running, so the pane can fall back to copying the resume command."""
     problem = open_conversation(conversation_id)
     return 2 if problem == NOT_RUNNING else _report(problem)
 

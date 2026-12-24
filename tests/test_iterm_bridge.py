@@ -1,4 +1,5 @@
-"""Against a real panel server on localhost with fake actions behind it: what the Claude Code pane's clicks ask of iTerm2."""
+"""Against the iTerm2 script's real server on localhost with fake actions behind it: what the Claude Code pane's clicks ask of iTerm2."""
+import asyncio
 import json
 import os
 import tempfile
@@ -24,14 +25,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.focused, self.resumed, self.resume_answer = [], [], {"ok": True}
         self.rows = [{"id": "GUID-1", "conversation": CLAUDE_ID, "status": "idle"}]
 
-        async def nothing(*_):
-            return {}
-
         async def state():
             return {"projects": [{"sessions": self.rows}]}
 
-        routes = Routes({}, state, self.focus, nothing, nothing, self.resume, nothing)
-        self.server = PanelServer(routes, token="bridgetest0000000000000")
+        self.server = PanelServer(Routes(state, self.focus, self.resume), token="bridgetest0000000000000")
         self.address.save(await self.server.start())
 
     async def asyncTearDown(self):
@@ -47,7 +44,6 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         return self.resume_answer
 
     async def call(self, function, *args):
-        import asyncio
         return await asyncio.to_thread(function, *args)
 
     async def click(self):
@@ -84,10 +80,25 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.resume_answer = {"ok": False, "error": "That conversation is already open."}
         self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), "That conversation is already open.")
 
-    async def test_without_a_running_iterm_panel_both_say_so(self):
+    async def test_without_a_running_iterm_script_both_say_so(self):
         await self.server.close()
         self.assertEqual(await self.click(), NOT_RUNNING)
         self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), NOT_RUNNING)
+
+    async def test_another_program_on_the_saved_port_that_does_not_speak_http_counts_as_no_script(self):
+        await self.server.close()
+
+        async def garbage(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"not http at all\r\n\r\n")
+            writer.close()
+
+        other = await asyncio.start_server(garbage, "127.0.0.1", 0)
+        self.address.save(f"http://127.0.0.1:{other.sockets[0].getsockname()[1]}/bridgetest0000000000000")
+        self.assertEqual(await self.click(), NOT_RUNNING)
+        self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), NOT_RUNNING)
+        other.close()
+        await other.wait_closed()
 
 
 if __name__ == "__main__":

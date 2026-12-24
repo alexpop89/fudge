@@ -1,6 +1,6 @@
 import type { Limit } from '../types'
 
-// Plain formatting for the Fudge pane: the same ages, times and usage bar as Fudge's other panels.
+// Plain formatting for the Fudge pane: the same ages, times and usage bar as the `fudge` view.
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 

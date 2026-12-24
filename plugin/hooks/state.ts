@@ -35,7 +35,7 @@ export async function refresh($: $, force = false, after = 0): Promise<Snapshot 
   }
 }
 
-// Whether the conversation this Fudge sits in is due a mark. Finished: without the iTerm2 panel to say which session
+// Whether the conversation this Fudge sits in is due a mark. Finished: without the iTerm2 script to say which session
 // is in front of you, this one is, while its split has focus (or the terminal can't say). Idle: its look is renewed at
 // half the idle park limit, so in front of you it never reaches the limit. Rarely either way: a mark on every refresh
 // would wake every watching Fudge, whose own marks would wake this one. `refresh` runs only for the Fudge in front, at

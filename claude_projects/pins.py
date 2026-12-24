@@ -95,7 +95,7 @@ class PinnedConversations:
 
 def _row(conversation: Conversation, mtime: float, order: int) -> dict:
     return {"id": conversation.session_id, "conversation": conversation.session_id, "name": conversation.title,
-            "status": CLOSED, "pinned": True, "updated": int(mtime), "since": None, "shortcut": "",
+            "status": CLOSED, "pinned": True, "updated": int(mtime), "since": None,
             "order": _CLOSED_ORDER + order, "agents": []}
 
 
