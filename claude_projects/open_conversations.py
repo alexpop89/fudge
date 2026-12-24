@@ -1,4 +1,4 @@
-"""Which conversations are open right now, including ones the panel just launched that Claude hasn't registered yet."""
+"""Which conversations are open right now, including ones just launched that Claude hasn't registered yet."""
 from __future__ import annotations
 
 from typing import Callable, Dict, Set

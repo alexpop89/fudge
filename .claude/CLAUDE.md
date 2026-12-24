@@ -1,6 +1,6 @@
 # Claude Code Instructions
 
-Fudge: a panel that keeps track of every open Claude Code session (what needs you, what finished, which background work still runs, how much of the weekly plan is used), shipped three ways: an iTerm2 toolbelt panel, the `fudge` command for any terminal pane, and a Claude Code plugin pane.
+Fudge: a panel that keeps track of every open Claude Code session (what needs you, what finished, which background work still runs, how much of the weekly plan is used), shipped two ways: a Claude Code plugin pane, and the `fudge` command for any terminal pane. A background script in iTerm2 adds what only iTerm2 can do: switching to a session's tab, opening a conversation in a new one, tab colours, notifications that open their session, and automatic names.
 
 ## Inviolable principles
 
@@ -28,8 +28,8 @@ Workflow rules for anyone working in this codebase:
 - **Landing:** solo project. Ticket branches merge into `master` with a regular merge commit, not squash (preserve history); no pull request.
 - **Feature specs:** none kept in the repo; requirements come from the developer in chat.
 - **Canonical scripts** (use these, never start things manually): `python3 -m unittest`, `claude plugin test plugin`, `./fudge` (the panel in a terminal pane), `/usr/bin/python3 install.py` (adds the status hook and the iTerm2 launcher).
-- **Tech stack:** Python 3, standard library only (`claude_projects/app.py` is the only module that imports `iterm2`); the iTerm2 panel is plain HTML, CSS and JavaScript modules with no build step; the Claude Code plugin pane is TypeScript under `plugin/`.
-- **Releases:** a push to `master` is a release. Every install with an `.auto-update` file pulls it within two minutes and restarts onto it.
+- **Tech stack:** Python 3, standard library only (`claude_projects/app.py` is the only module that imports `iterm2`); the Claude Code plugin pane is TypeScript under `plugin/`.
+- **Releases:** a push to `master` is a release. Every install with an `.auto-update` file pulls it within two minutes and restarts onto it, while its iTerm2 script or a `fudge` view runs.
 
 ### Layer-3 declarations
 

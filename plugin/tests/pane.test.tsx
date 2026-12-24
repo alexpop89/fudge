@@ -119,7 +119,7 @@ async function start($: any) {
 
 const STATUS = `${HOME}/.cache/claude-projects/status`
 
-// What Claude Code does when a file Fudge watches changes: the status hook's, the iTerm2 panel's, another split's.
+// What Claude Code does when a file Fudge watches changes: the status hook's, the iTerm2 script's, another split's.
 async function fileChanged($: any, path: string) {
   await $.classic.FileChanged({ file_path: path, event: 'change' })
 }
@@ -227,7 +227,7 @@ test('clicking a parked conversation, in Finished or under its project, opens it
   await ui.unmount()
 })
 
-test('with no iTerm2 panel to open it in, a parked conversation is marked seen once its resume command is copied', async ($, on) => {
+test('with no iTerm2 script to open it in, a parked conversation is marked seen once its resume command is copied', async ($, on) => {
   const runs: string[] = [], toasts: string[] = []
   engine(on, PARKED, { runs, toasts, open: answered(2), resume: answered(0, `${RESUME}\n`) })
   await start($)
@@ -464,7 +464,7 @@ test('the line leaves out the session it sits in, and draws nothing when nothing
   await ui.unmount()
 })
 
-// A split of iTerm2 tab 37, as the iTerm2 panel maps it; `claim` is what the tab's Fudge record says.
+// A split of iTerm2 tab 37, as the iTerm2 script maps it; `claim` is what the tab's Fudge record says.
 function inTab37(claim?: object, mapped = true): Record_ {
   const files: Record<string, string> = { [`${TABS}/layout.json`]: JSON.stringify({ tabs: mapped ? { 'GUID-A': '37' } : {} }) }
   if (claim) files[`${TABS}/tab-iterm37.json`] = JSON.stringify(claim)
@@ -499,7 +499,7 @@ test('resuming a conversation in the tab where it showed Fudge before opens Fudg
   expect(resumed.opens!.length).toBe(1)
 })
 
-test('a brand-new split waits for the iTerm2 panel to map it to its tab before deciding', async ($, on) => {
+test('a brand-new split waits for the iTerm2 script to map it to its tab before deciding', async ($, on) => {
   const split = inTab37(undefined, false)
   engine(on, cache('working'), split)
   await start($)
@@ -711,7 +711,7 @@ function running(at: number, ...ids: string[]) {
 const CACHE = `${HOME}/.cache/claude-projects/pane-state.json`
 const edges = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 
-// iTerm2 tab 37 split in two, as the iTerm2 panel maps it: this session is `me`, `places` where each split sits,
+// iTerm2 tab 37 split in two, as the iTerm2 script maps it: this session is `me`, `places` where each split sits,
 // `records` which session runs in each other split, all of them since before the tab's Fudge `claim`.
 function twoSplits(me: string, places: Record<string, object>, records: Record<string, string>, claim: object): Record_ {
   const files: Record<string, string> = {
@@ -1123,7 +1123,7 @@ test('left past their limits, a finished conversation and an idle one are parked
   await ui.unmount()
 })
 
-test('without the iTerm2 panel, a session that finishes while you look at it is marked seen once, not on every refresh', async ($, on) => {
+test('without the iTerm2 script, a session that finishes while you look at it is marked seen once, not on every refresh', async ($, on) => {
   const SEEN_B = `${HOME}/.cache/claude-projects/seen/b.json`
   const record: Record_ = { own: 'b' }
   engine(on, cache('done', false), record)
@@ -1163,8 +1163,8 @@ for (const [which, renews, row, leaves, itermPanel, options] of [
   ['idle and was looked at 29 minutes ago', false, { status: 'idle', seen: ago(29 * 60) }, true, true, {}],
   ['idle and was looked at 31 minutes ago, under a 2 hour limit', false, { status: 'idle', seen: ago(31 * 60) }, true, true, { park_idle_after_seconds: 7200 }],
   ['idle and listed with no look, by an older fudge', false, { status: 'idle' }, true, true, {}],
-  ['finished, you there and the iTerm2 panel running', false, { status: 'done', seen: ago(31 * 60) }, false, true, {}],
-  ['finished, you elsewhere and no iTerm2 panel', false, { status: 'done', seen: ago(31 * 60) }, true, false, {}],
+  ['finished, you there and the iTerm2 script running', false, { status: 'done', seen: ago(31 * 60) }, false, true, {}],
+  ['finished, you elsewhere and no iTerm2 script', false, { status: 'done', seen: ago(31 * 60) }, true, false, {}],
 ] as const) {
   test(`the check ${renews ? 'renews' : 'leaves'} the look of your own conversation when it is ${which}`, { options }, async ($, on) => {
     const list = JSON.stringify({ at: NOW_MS / 1000, iterm_panel: itermPanel, projects: [{ key: '/w', label: 'webapp', path: '~/code/webapp', sessions: [{ ...session('own-session', 'add rate limiting', 'idle'), ...row }] }], usage: null })

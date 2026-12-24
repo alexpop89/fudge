@@ -1,7 +1,7 @@
 """Names unnamed Claude conversations: five minutes after one starts or resumes, types /rename with a name for
 the whole conversation. A name the user gave always wins; a named conversation is never touched.
 
-Typing is guarded exactly like the panel's own rename: only while Claude is idle at an empty input box.
+Typing is safe only while Claude is idle at an empty input box.
 """
 from __future__ import annotations
 

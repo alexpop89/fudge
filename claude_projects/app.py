@@ -1,4 +1,7 @@
-"""iTerm2 entry point: registers the Fudge toolbelt panel and serves it."""
+"""iTerm2 entry point, the script iTerm2 runs for as long as it is open. It paints a tab red or green when its
+conversation needs you or has finished, posts a notification when one starts waiting, notes the conversation in front
+of you as seen, names conversations, records which tab holds each session, and keeps Fudge up to date. It serves the
+local routes `fudge --focus` and `fudge --open` use to switch to a tab or open one."""
 from __future__ import annotations
 
 import asyncio
@@ -13,18 +16,15 @@ import iterm2
 from .auto_namer import AutoNamer
 from .claude_registry import ClaudeRegistry
 from .events import DONE, WAITING
-from .history_index import HistoryIndex, TranscriptCache
-from .history_view import HistoryView
+from .history_index import HistoryIndex
 from .iterm_launcher import ItermLauncher
 from .open_conversations import OpenConversations
 from .panel_address import PanelAddress
-from .pins import FollowingPins, PinnedConversations, PinStore
+from .pins import PinnedConversations, PinStore
 from .iterm_source import ItermSessionSource
 from .iterm_terminal import ItermTerminal
-from .labels import CwdLabeller, ProjectLabels
 from .moves import FollowingRegistry
 from .projects import ProjectResolver
-from .renamer import SessionRenamer
 from .seen_store import SeenStore
 from .self_update import ensure_hooks, keep_current
 from .resumer import Resumer
@@ -34,30 +34,27 @@ from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
 from .tab_layout import TabLayout, active_of, places_of, tabs_of
 from .tab_painter import TabPainter, conversations_of, statuses_of
-from .usage import UsageReader
 from .waiting_alerts import WaitingAlerts
 from .view_model import ViewBuilder
-from .wiring import Services, build_routes, load_assets
+from .wiring import Services, build_routes
 
-TOOL_NAME = "Fudge"
-TOOL_ID = "com.alexpop.claude-projects"
 TICK_SECONDS = 1.5
-TAB_COLORS = {WAITING: iterm2.Color(214, 76, 62), DONE: iterm2.Color(60, 160, 90)}  # the panel's red and green
+TAB_COLORS = {WAITING: iterm2.Color(214, 76, 62), DONE: iterm2.Color(60, 160, 90)}  # red: needs you; green: finished
 _TTY = re.compile(r"/dev/ttys[0-9]+")
 
 
 def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Tuple[Services, FollowingRegistry]:
-    """The panel's services, and Claude's registry as the tabs show it, which naming them reads too."""
-    registry, terminal, resolver = ClaudeRegistry(), ItermTerminal(app), ProjectResolver()
-    index, pins = HistoryIndex(), PinStore()  # one transcript index for Older conversations and pins
-    transcripts = TranscriptCache(index)
+    """The script's services, and Claude's registry as the tabs show it, which naming them reads too."""
+    registry, resolver, index = ClaudeRegistry(), ProjectResolver(), HistoryIndex()
     shown = FollowingRegistry(registry)  # a parked tab reads as the background conversation it shows
     details = DetailsLookup(StatusStore(default_dir(os.environ)), shown, seen)
-    builder = ViewBuilder(details, resolver, PinnedConversations(pins, index, resolver))
-    history = _history_services(index, _open_conversations(app, registry), _tab_opener(app, connection))
-    services = Services(ItermSessionSource(app), builder, terminal, SessionRenamer(terminal, shown), *history, UsageReader(),
-                        FollowingPins(pins, transcripts))
-    return services, shown
+    # Nothing shows the rows of pinned conversations from here any more, but building them keeps `index` warm for
+    # `resumer`: opening a conversation looks it up there, and a first read of a big history takes seconds, against
+    # the 5 s that `fudge --open` waits.
+    builder = ViewBuilder(details, resolver, PinnedConversations(PinStore(), index, resolver))
+    opened = _open_conversations(app, registry)
+    resumer = Resumer(index, opened, ItermLauncher(_tab_opener(app, connection)))
+    return Services(ItermSessionSource(app), builder, ItermTerminal(app), resumer, opened), shown
 
 
 def _tab_opener(app: iterm2.App, connection: iterm2.Connection):
@@ -69,19 +66,6 @@ def _tab_opener(app: iterm2.App, connection: iterm2.Connection):
 
 def _open_conversations(app: iterm2.App, registry: ClaudeRegistry) -> OpenConversations:
     return OpenConversations(registry, lambda tab_id: app.get_session_by_id(tab_id) is not None)
-
-
-def _history_services(index: HistoryIndex, opened: OpenConversations, new_tab):
-    history = HistoryView(index, opened, CwdLabeller(ProjectResolver(), ProjectLabels()))
-    return history, Resumer(index, opened, ItermLauncher(new_tab))
-
-
-async def _warm_history(services: Services) -> None:
-    """The first read of a big ~/.claude/projects takes over a second; do it before the panel asks."""
-    try:
-        await asyncio.to_thread(services.history.build)
-    except Exception:  # noqa: BLE001 - the panel still works, just slower on its first history call
-        logging.exception("Fudge could not pre-read the conversation history")
 
 
 def _tab_paint(app: iterm2.App):
@@ -140,7 +124,6 @@ class Watchers(NamedTuple):
 
 
 async def _watch(services: Services, watchers: Watchers) -> None:
-    """Runs for the life of the script, so all of this works even with the panel hidden."""
     while True:
         await _logged(_tick(services, watchers), "read the iTerm2 sessions")
         await asyncio.sleep(TICK_SECONDS)
@@ -154,6 +137,11 @@ async def _tick(services: Services, watchers: Watchers) -> None:
     state = await asyncio.to_thread(services.builder.build, snapshots)  # reads files and may run git
     watchers.conversations.clear()
     watchers.conversations.update(conversations_of(state))
+    # Asking is what ends the claim on a conversation opened here once Claude has registered it, so a tab left at the
+    # shell afterwards doesn't keep it looking open.
+    # shortcut: a conversation that starts and ends within one long tick (naming can take up to 90 s) keeps its claim
+    # until its tab closes; give this its own timer if that is reported.
+    await _logged(asyncio.to_thread(services.opened.live_session_ids), "note which opened conversations Claude has registered")
     await _logged(watchers.painter.update(statuses_of(state)), "update tab colors")
     await _logged(watchers.alerts.update(state), "post notifications")
     await _logged(watchers.namer.tick(snapshots, time.time()), "name conversations")
@@ -167,27 +155,25 @@ async def _logged(job, what: str) -> None:
         logging.exception("Fudge could not %s", what)
 
 
-async def _start_server(services: Services):
-    """Same address as the last run when possible, so an open panel reconnects and reloads itself after a restart."""
+async def _start_server(services: Services) -> PanelServer:
+    """Same address as the last run when possible, so a Fudge page an older version left open in iTerm2's toolbelt
+    finds this server, reloads onto a 404 and stops asking."""
     address = PanelAddress()
     port, token = address.load()
-    server = PanelServer(build_routes(services, load_assets()), token)
-    url = await server.start(port)
-    address.save(url)
-    return server, url
+    server = PanelServer(build_routes(services), token)
+    address.save(await server.start(port))
+    return server
 
 
 async def main(connection: iterm2.Connection) -> None:
     app, seen = await iterm2.async_get_app(connection), SeenStore()
     services, shown = build_services(app, connection, seen)
     await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
-    warming = asyncio.create_task(_warm_history(services))  # noqa: F841 - keep a reference until we exit
     namer = AutoNamer(shown, ItermTerminal(app), ConversationNamer(HistoryIndex()))
     layout = TabLayout()
     watchers = Watchers(seen, _focused(app), {}, TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer,
                         lambda: asyncio.to_thread(layout.save, tabs_of(app), places_of(app), active_of(app)))  # read here, written off the loop
     watching = asyncio.create_task(_watch(services, watchers))  # noqa: F841 - keep a reference until we exit
-    server, url = await _start_server(services)
+    server = await _start_server(services)
     updating = asyncio.create_task(keep_current(server))  # noqa: F841 - keep a reference until we exit
-    await iterm2.tool.async_register_web_view_tool(connection, TOOL_NAME, TOOL_ID, False, url)
     await server.serve_forever()

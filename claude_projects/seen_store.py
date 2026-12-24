@@ -1,6 +1,6 @@
 """When you last looked at each Claude conversation, shared by every Fudge panel so they agree on Finished.
 
-A session is finished, for every panel alike, when it went idle after the last time you saw it. The iTerm2 panel
+A session is finished, for every panel alike, when it went idle after the last time you saw it. The iTerm2 script
 marks the conversation in front of you; any panel marks one you click. One small file per conversation, so
 panels writing at once never lose each other's marks. Only the conversation's own pane writes `away`, when you go
 elsewhere, and automatic parking of an idle conversation needs it.

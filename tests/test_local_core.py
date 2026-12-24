@@ -38,7 +38,7 @@ class LocalCoreTest(unittest.TestCase):
 
     def test_lists_every_running_claude_session_with_its_status_and_title(self):
         session = self.sessions()[LIVE]
-        self.assertEqual((session["name"], session["status"], session["shortcut"]), ("Fix login", "working", ""))
+        self.assertEqual((session["name"], session["status"]), ("Fix login", "working"))
 
     def test_finished_follows_the_seen_marks_every_panel_shares(self):
         entry = json.loads((self.paths.registry / "4242.json").read_text())
@@ -89,21 +89,21 @@ class LocalCoreTest(unittest.TestCase):
         self.workdir.rename(self.workdir.with_name("moved"))
         self.assertEqual(self.core.resume_command(CLOSED)[1], "That conversation's folder no longer exists.")
 
-    def test_leaves_notifications_for_iterm_sessions_to_a_running_iterm_panel(self):
+    def test_leaves_notifications_for_iterm_sessions_to_a_running_iterm_script(self):
         handle({"hook_event_name": "Stop", "session_id": LIVE}, {"ITERM_SESSION_ID": "w0t0p0:GUID-1"}, StatusStore(self.paths.status))
-        self.assertTrue(self.core.should_notify(LIVE, iterm_panel_running=False))
-        self.assertFalse(self.core.should_notify(LIVE, iterm_panel_running=True))
+        self.assertTrue(self.core.should_notify(LIVE, iterm_script_running=False))
+        self.assertFalse(self.core.should_notify(LIVE, iterm_script_running=True))
         handle({"hook_event_name": "Stop", "session_id": LIVE}, {}, StatusStore(self.paths.status))
-        self.assertTrue(self.core.should_notify(LIVE, iterm_panel_running=True))
+        self.assertTrue(self.core.should_notify(LIVE, iterm_script_running=True))
 
-    def test_a_moved_conversation_shown_in_an_iterm_tab_is_left_to_the_iterm_panel_too(self):
+    def test_a_moved_conversation_shown_in_an_iterm_tab_is_left_to_the_iterm_script_too(self):
         new = "44444444-4444-4444-8444-444444444444"
         handle({"hook_event_name": "Stop", "session_id": LIVE}, {"ITERM_SESSION_ID": "w0t0p0:GUID-1"}, StatusStore(self.paths.status))
         entry = json.loads((self.paths.registry / "4242.json").read_text())
         (self.paths.registry / "4242.json").write_text(json.dumps(dict(entry, parkedJobId="44444444")))
         (self.paths.registry / "4243.json").write_text(json.dumps({"sessionId": new, "kind": "bg", "jobId": "44444444"}))
-        self.assertFalse(self.core.should_notify(new, iterm_panel_running=True))
-        self.assertTrue(self.core.should_notify(new, iterm_panel_running=False))
+        self.assertFalse(self.core.should_notify(new, iterm_script_running=True))
+        self.assertTrue(self.core.should_notify(new, iterm_script_running=False))
 
 
 if __name__ == "__main__":

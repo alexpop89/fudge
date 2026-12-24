@@ -1,4 +1,4 @@
-"""Text helpers for the terminal panel: column widths, truncation, and the same age and time formats as the web panel."""
+"""Text helpers for the terminal panel: column widths, truncation, and the same age and time formats as the Claude Code pane."""
 from __future__ import annotations
 
 import time

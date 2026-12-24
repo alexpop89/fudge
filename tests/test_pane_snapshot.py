@@ -88,7 +88,7 @@ class ParkedRowsTest(SnapshotHome):
         rows = self.rows()
         self.assertEqual([(row["id"], row["pinned"]) for row in rows[1:]], [(OTHER, False), (PINNED, True)])
         self.assertEqual(rows[1], {"id": OTHER, "conversation": OTHER, "name": "Unrelated", "status": "closed", "parked": True,
-                                   "pinned": False, "since": 300.5, "updated": 300, "shortcut": "", "order": 10_000, "agents": [],
+                                   "pinned": False, "since": 300.5, "updated": 300, "order": 10_000, "agents": [],
                                    "seen": 100.0})
 
     def test_a_parked_conversation_seen_after_it_finished_stays_listed_with_its_record(self):

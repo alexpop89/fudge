@@ -1,6 +1,6 @@
-"""Remembers the panel server's port and URL token, so a restarted script keeps the address the open panel uses.
+"""Remembers the script's local server port and URL token, so a restarted script keeps its address.
 
-The token is what keeps other local pages out of the panel server, so the file is readable only by you.
+The token is what keeps other local pages out of the script's server, so the file is readable only by you.
 """
 from __future__ import annotations
 

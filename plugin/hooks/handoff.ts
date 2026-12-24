@@ -27,7 +27,7 @@ type $ = EngineInterface
 type Placed = { split: Split; member: Member | null }
 
 export async function keepPlace($: $, state: Snapshot, found: Found): Promise<void> {
-  if (found === 'pending') return // the iTerm2 panel maps a brand-new split within a tick or two
+  if (found === 'pending') return // the iTerm2 script maps a brand-new split within a tick or two
   if (found === null) return openOnce($)
   const [claim, own, splits] = [await tabClaim($), await $.session.id(), await placed($)]
   if (shownHere(claim, own, splits.find(({ split }) => split.id === found.me)?.member)) return

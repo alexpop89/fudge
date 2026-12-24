@@ -47,11 +47,11 @@ def build(snapshots, details=None, roots=None, pinned=None):
 
 def closed_row(conversation_id, order=10_000):
     return {"id": conversation_id, "conversation": conversation_id, "name": "Pinned chat", "status": "closed",
-            "pinned": True, "updated": 1, "since": None, "shortcut": "", "order": order, "agents": []}
+            "pinned": True, "updated": 1, "since": None, "order": order, "agents": []}
 
 
-def snap(session_id, cwd, name=None, shortcut=""):
-    return SessionSnapshot(session_id, name or session_id, cwd, shortcut)
+def snap(session_id, cwd, name=None):
+    return SessionSnapshot(session_id, name or session_id, cwd)
 
 
 class ViewBuilderTest(unittest.TestCase):
@@ -63,9 +63,9 @@ class ViewBuilderTest(unittest.TestCase):
                                    (f"{HOME}/p/pawpy", "pawpy", "~/p/pawpy", ["b"])])
 
     def test_row_carries_display_fields(self):
-        view = build([snap("a", "/r", name="wiz fix", shortcut="⌘3")], details={"a": ("working", "")})
+        view = build([snap("a", "/r", name="wiz fix")], details={"a": ("working", "")})
         self.assertEqual(view["projects"][0]["sessions"], [{
-            "id": "a", "name": "wiz fix", "shortcut": "⌘3", "order": 0, "status": "working", "since": 1700000000.0,
+            "id": "a", "name": "wiz fix", "order": 0, "status": "working", "since": 1700000000.0,
             "conversation": "c-a", "pinned": False,
             "agents": [{"id": "a1", "type": "Explore", "description": "", "started": 1700000001.0}]}])
 

@@ -1,52 +1,52 @@
 """End to end: a pinned conversation with work running is moved to the background, and the real hook, the `fudge`
-commands and the iTerm2 script's wiring are run as Claude Code, the pane and iTerm2 run them, in a home of their own."""
+commands and the iTerm2 script, started as iTerm2 starts it, are run as Claude Code, the pane and iTerm2 run them,
+in a home of their own."""
+import asyncio
 import json
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from tests.support import cli_user, end_notice, folder_name, write_transcript
+from claude_projects.installer import EVENTS
+from claude_projects.panel_address import PanelAddress
+from claude_projects.status_store import StatusStore
+from tests.support import cli_user, end_notice, folder_name, http_request, write_transcript
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, BUILD, EARLIER = (f"{digit * 8}-{digit * 4}-4{digit * 3}-8{digit * 3}-{digit * 12}" for digit in "1234")
 JOB = NEW[:8]
+SCRIPT_LIFETIME = 60  # seconds
+WAIT, POLL = 10, 0.05  # seconds: how long a test waits for the script, and how often it looks
 
-# app.py's own wiring over one fake tab, with what it needs from iterm2 to be imported stood in.
+# app.py's own main, run whole over one fake tab, with iterm2 stood in. It stops by itself after SCRIPT_LIFETIME: a
+# test run killed hard must not leave a script that goes on to update itself and restart onto the developer's own.
 SCRIPT = """
-import asyncio, json, sys, types
-sys.modules["iterm2"] = types.SimpleNamespace(Color=lambda *rgb: rgb)
+import asyncio, sys
+from unittest import mock
+sys.modules["iterm2"] = iterm2 = mock.MagicMock()
 from claude_projects import app
-from claude_projects.renamer import RenameRefused
-from claude_projects.seen_store import SeenStore
-from tests.support import IDLE_SCREEN, FakeApp, FakeTab, FakeWindow, claude_session
+from tests.support import FakeApp, FakeTab, FakeWindow, claude_session
 
-async def main():
-    tab = claude_session("GUID", "fix it", "/", int(sys.argv[1]))
-    tab.screen = list(IDLE_SCREEN)
-    services, _ = app.build_services(FakeApp(FakeWindow(FakeTab(tab))), None, SeenStore())
-    state = services.builder.build(await services.source.snapshots())
-    try:
-        refused = await services.renamer.rename("GUID", "x") and ""
-    except RenameRefused as refusal:
-        refused = str(refusal)
-    print(json.dumps({"projects": state["projects"], "refused": refused, "typed": tab.sent}))
-
-asyncio.run(main())
+tab = claude_session("GUID", "fix it", "/", int(sys.argv[1]))
+iterm2.async_get_app = mock.AsyncMock(return_value=FakeApp(FakeWindow(FakeTab(tab))))
+asyncio.run(asyncio.wait_for(app.main(None), int(sys.argv[2])))
 """
 
 
 class MovedConversationEndToEndTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # last: the processes it started go first
         self.home = Path(self.tmp.name).resolve()
         (self.home / ".claude" / "sessions").mkdir(parents=True)
         (self.home / "app").mkdir()
         self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
-
-    def tearDown(self):
-        self.tmp.cleanup()
+        self.cache = self.home / ".cache" / "claude-projects"
+        self.address = PanelAddress(self.cache / "panel-address.json")
 
     def process(self, session_id, **entry):
         """A process standing in for a Claude one, registered as Claude Code would."""
@@ -126,21 +126,88 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([(row["conversation"], row["status"], row["pinned"]) for row in rows], [(NEW, "working", True)])
         self.assertEqual([agent["id"] for agent in rows[0]["agents"]], ["b1", EARLIER, BUILD])
-        self.assertEqual(self.fudge("--focus", NEW).returncode, 2)  # no iTerm2 panel: the pane copies the command
+        self.assertEqual(self.fudge("--focus", NEW).returncode, 2)  # no iTerm2 script: the pane copies the command
         self.assertEqual(self.fudge("--resume", NEW).stdout.strip(), f"command claude attach {JOB}")
         self.assertEqual(self.fudge("--pin", NEW, "off").returncode, 0)
         self.assertEqual([row["pinned"] for row in self.rows()], [False])
 
+    def start_script(self):
+        """The iTerm2 script as iTerm2 starts it: once its address and the record of its tabs are there, it is up."""
+        errors = self.home / "script.err"
+        with errors.open("w") as stderr:
+            self.script = subprocess.Popen(["/usr/bin/python3", "-c", SCRIPT, self.old, str(SCRIPT_LIFETIME)], cwd=ROOT,
+                                           env=self.env, stderr=stderr)
+        self.addCleanup(self.script.wait)
+        self.addCleanup(self.script.kill)
+        self.errors = errors.read_text
+        self.wait_for(lambda: self.address.load()[0] and (self.cache / "tabs" / "layout.json").exists(), "the script to come up")
+
+    def wait_for(self, condition, what):
+        """The condition's value once it holds; fails when the script stops or WAIT seconds pass first."""
+        deadline = time.monotonic() + WAIT
+        while not (value := condition()):
+            if self.script.poll() is not None:
+                self.fail(f"the script stopped while waiting for {what}: {self.errors()}")
+            if time.monotonic() > deadline:
+                self.fail(f"timed out waiting for {what}")
+            time.sleep(POLL)
+        return value
+
+    def stop_script(self):
+        """What the script wrote to stderr up to being stopped: a traceback or a logged failure, else nothing."""
+        self.script.terminate()
+        self.script.wait(timeout=WAIT)
+        return self.errors()
+
+    def state(self):
+        port, token = self.address.load()
+        status, _, body = asyncio.run(asyncio.wait_for(http_request(f"http://127.0.0.1:{port}/{token}/state"), WAIT))
+        self.assertEqual(status, 200)
+        return json.loads(body)
+
+    def marked_after(self, moment):
+        """When the script last marked the conversation in front of you seen, if that was after `moment`."""
+        mark = StatusStore(self.cache / "seen").read(NEW) or {}
+        return mark.get("at", 0) if mark.get("at", 0) > moment else None
+
+    def wait_for_a_whole_tick(self):
+        """Each tick begins by marking the conversation in front of you seen, so a second mark after one made now
+        means a tick that began now has run to its end."""
+        now = time.time()
+        first = self.wait_for(lambda: self.marked_after(now), "a tick to begin")
+        self.wait_for(lambda: self.marked_after(first), "that tick to end")
+
+    def end(self, pid):
+        """As parking or `/exit` ends a Claude process: it goes, and its registry entry with it."""
+        os.kill(int(pid), signal.SIGKILL)
+        (self.home / ".claude" / "sessions" / f"{pid}.json").unlink()
+
     def test_the_iterm_script_treats_the_tab_it_was_moved_from_as_the_conversation_that_went_on(self):
         self.move_a_pinned_conversation()
-        run = subprocess.run(["/usr/bin/python3", "-c", SCRIPT, self.old], cwd=ROOT, env=self.env, capture_output=True,
-                             text=True, timeout=30)
-        result = json.loads(run.stdout)
-        [row] = self.rows(result)
+        self.start_script()
+        [row] = self.rows(self.state())
         self.assertEqual((row["id"], row["conversation"], row["status"], row["pinned"]), ("GUID", NEW, "working", True))
         self.assertEqual([agent["id"] for agent in row["agents"]], ["b1", EARLIER])
-        self.assertIn("busy", result["refused"])  # it is, whatever the copy left in the tab says
-        self.assertEqual(result["typed"], [])
+        self.assertEqual(self.fudge("--focus", NEW).returncode, 0)
+        hooks = json.loads((self.home / ".claude" / "settings.json").read_text())["hooks"]
+        self.assertEqual(sorted(hooks), sorted(EVENTS))
+        self.assertEqual(self.stop_script(), "")
+
+    def test_a_conversation_opened_from_fudge_opens_again_once_it_has_ended_in_its_tab(self):
+        """Claude's registry takes over the script's claim on a new tab; once it has, a tab left at the shell after
+        parking or `/exit` must not keep the conversation looking open."""
+        self.move_a_pinned_conversation()
+        self.transcript(BUILD)
+        self.start_script()
+        self.assertEqual(self.fudge("--open", BUILD).returncode, 0)
+        again = self.fudge("--open", BUILD)
+        self.assertEqual((again.returncode, again.stderr.strip()), (1, "That conversation is already open."))
+        claude = self.process(BUILD, kind="interactive", status="idle")  # Claude in the new tab registers itself
+        self.wait_for_a_whole_tick()  # no `--open` while it is registered: that would drop the claim itself
+        self.end(claude)
+        reopened = self.fudge("--open", BUILD)
+        self.assertEqual((reopened.returncode, reopened.stderr), (0, ""))
+        self.assertEqual(self.stop_script(), "")
 
     def test_its_work_stays_on_the_row_after_the_old_process_ends_until_the_new_transcript_says_it_ended(self):
         """While parked, and then once that process has ended, as `/background` or closing the tab ends it."""

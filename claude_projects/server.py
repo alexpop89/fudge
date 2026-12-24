@@ -1,4 +1,5 @@
-"""A tiny localhost HTTP server for the toolbelt web view (stdlib only)."""
+"""The iTerm2 script's local server (stdlib only): `fudge --focus` and `fudge --open` ask it to switch to a tab or
+open one."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +7,7 @@ import json
 import logging
 import secrets
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, Optional, Tuple
+from typing import Awaitable, Callable, Optional, Tuple
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from .transcripts import is_session_id
@@ -20,24 +21,14 @@ _MAX_HEADER_LINES = 100
 
 
 @dataclass(frozen=True)
-class Asset:
-    content_type: str
-    body: bytes
-
-
-@dataclass(frozen=True)
 class Routes:
-    assets: Dict[str, Asset]  # keyed by path below the token; "" is the page itself
     state: Callable[[], Awaitable[dict]]
     focus: Callable[[str], Awaitable[bool]]
-    rename: Callable[[str, str], Awaitable[dict]]  # returns {"ok": True, "name"} or {"ok": False, "error"}
-    history: Callable[[], Awaitable[dict]]
     resume: Callable[[str], Awaitable[Optional[dict]]]  # None: unknown; else {"ok": True} or {"ok": False, "error"}
-    pin: Callable[[str, bool], Awaitable[None]]  # pin(conversation_id, pinned)
 
 
 class PanelServer:
-    """Serves everything under a random path token, so only the web view we register can use it."""
+    """Serves everything under a random path token, so only what can read the saved address can use it."""
 
     def __init__(self, routes: Routes, token: str = ""):
         self._routes, self._token = routes, token or secrets.token_urlsafe(18)
@@ -86,18 +77,12 @@ class PanelServer:
         if not url.path.startswith(prefix):
             return 403, _TEXT, b"forbidden"
         path, query = url.path[len(prefix):], parse_qs(url.query)
-        if method == "GET" and path in self._routes.assets:
-            return _asset(self._routes.assets[path])
-        handlers = {("GET", "state"): self._state, ("GET", "history"): self._history, ("POST", "focus"): self._focus,
-                    ("POST", "rename"): self._rename, ("POST", "resume"): self._resume, ("POST", "pin"): self._pin}
+        handlers = {("GET", "state"): self._state, ("POST", "focus"): self._focus, ("POST", "resume"): self._resume}
         handler = handlers.get((method, path))
         return await handler(query) if handler else (404, _TEXT, b"not found")
 
     async def _state(self, _query: dict) -> Response:
         return 200, _JSON, json.dumps(await self._routes.state()).encode("utf-8")
-
-    async def _history(self, _query: dict) -> Response:
-        return 200, _JSON, json.dumps(await self._routes.history()).encode("utf-8")
 
     async def _resume(self, query: dict) -> Response:
         session_id = _param(query, "id")
@@ -108,13 +93,6 @@ class PanelServer:
             return 404, _TEXT, b"no such conversation"
         return (200 if result.get("ok") else 409), _JSON, json.dumps(result).encode("utf-8")
 
-    async def _pin(self, query: dict) -> Response:
-        session_id, switch = _param(query, "id"), _param(query, "on")
-        if not is_session_id(session_id) or switch not in ("0", "1"):
-            return 400, _TEXT, b"bad id or switch"
-        await self._routes.pin(session_id, switch == "1")
-        return 204, _TEXT, b""
-
     async def _focus(self, query: dict) -> Response:
         session_id = _param(query, "id")
         if not session_id:
@@ -122,20 +100,9 @@ class PanelServer:
         found = await self._routes.focus(session_id)
         return (204, _TEXT, b"") if found else (404, _TEXT, b"no such session")
 
-    async def _rename(self, query: dict) -> Response:
-        session_id = _param(query, "id")
-        if not session_id:
-            return 400, _TEXT, b"missing id"
-        result = await self._routes.rename(session_id, _param(query, "name"))
-        return (200 if result.get("ok") else 409), _JSON, json.dumps(result).encode("utf-8")
-
 
 def _param(query: dict, name: str) -> str:
     return query.get(name, [""])[0]
-
-
-def _asset(asset: Asset) -> Response:
-    return 200, asset.content_type, asset.body
 
 
 async def _read_request(reader: asyncio.StreamReader) -> Tuple[str, str]:

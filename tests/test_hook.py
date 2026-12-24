@@ -66,7 +66,7 @@ class HandleTest(unittest.TestCase):
         handle({"hook_event_name": "UserPromptSubmit", "session_id": CLAUDE_ID}, {}, self.store)
         self.assertEqual(self.store.read(CLAUDE_ID)["status"], "working")
 
-    def test_iterm_sessions_are_filed_under_both_ids_for_the_toolbelt_and_the_terminal_panel(self):
+    def test_iterm_sessions_are_filed_under_both_ids_for_the_iterm_script_and_the_other_panels(self):
         handle({"hook_event_name": "UserPromptSubmit", "session_id": CLAUDE_ID}, ITERM_ENV, self.store)
         start = {"hook_event_name": "SubagentStart", "session_id": CLAUDE_ID, "agent_id": "a1", "agent_type": "Explore"}
         handle(start, ITERM_ENV, self.store)

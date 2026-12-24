@@ -1,5 +1,6 @@
 """Shared test doubles for iTerm2 objects, Claude's registry, and a minimal async HTTP client."""
 import asyncio
+import itertools
 import json
 import re
 from pathlib import Path
@@ -40,6 +41,8 @@ class FakeScreen:
 
 
 class FakeSession:
+    frame = None  # iTerm2 reports none for a split it hasn't laid out
+
     def __init__(self, session_id, **variables):
         self.session_id = session_id
         self.variables = variables
@@ -57,6 +60,9 @@ class FakeSession:
     async def async_send_text(self, text, suppress_broadcast=False):
         self.sent.append((text, suppress_broadcast))
 
+    async def async_set_profile_properties(self, profile):
+        pass
+
 
 class BrokenSession(FakeSession):
     async def async_get_variable(self, name):
@@ -64,8 +70,10 @@ class BrokenSession(FakeSession):
 
 
 class FakeTab:
+    _numbers = itertools.count(1)
+
     def __init__(self, *sessions):
-        self.sessions = list(sessions)
+        self.tab_id, self.sessions = f"T-{next(FakeTab._numbers)}", list(sessions)
 
     @property
     def current_session(self):
@@ -80,10 +88,21 @@ class FakeWindow:
     def current_tab(self):
         return self.tabs[0] if self.tabs else None
 
+    async def async_create_tab(self):
+        tab = FakeTab(FakeSession("S-NEW"))
+        self.tabs.append(tab)
+        return tab
+
 
 class FakeApp:
+    app_active = True
+
     def __init__(self, *windows):
         self.windows = list(windows)
+
+    @property
+    def current_window(self):
+        return self.windows[0] if self.windows else None
 
     def get_session_by_id(self, session_id):
         sessions = (session for window in self.windows for tab in window.tabs for session in tab.sessions)

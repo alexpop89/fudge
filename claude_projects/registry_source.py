@@ -1,7 +1,7 @@
 """Lists every Claude session someone works in on this machine from Claude Code's registry, whatever terminal runs
 it, or none does: Claude Code's background service.
 
-This is what the terminal panel shows; the iTerm2 panel lists iTerm2's own sessions instead.
+This is what the terminal panel shows; the iTerm2 script lists iTerm2's own sessions instead.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ class RegistrySessionSource:
         found = self._transcripts.get(entry["sessionId"])
         name = found[0].title if found else entry.get("name") if isinstance(entry.get("name"), str) else ""
         cwd = entry.get("cwd") if isinstance(entry.get("cwd"), str) else ""
-        return SessionSnapshot(entry["sessionId"], name or "Claude", cwd, "", pid)
+        return SessionSnapshot(entry["sessionId"], name or "Claude", cwd, pid)
 
 
 def _started(live) -> tuple:

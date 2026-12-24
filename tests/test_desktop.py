@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.desktop import copy, iterm_panel_running, notify
+from claude_projects.desktop import copy, iterm_script_running, notify
 from claude_projects.panel_address import PanelAddress
 
 
@@ -40,7 +40,7 @@ class CopyTest(unittest.TestCase):
         self.assertFalse(copy("x", run=FakeRun(error=OSError("no pbcopy"))))
 
 
-class ItermPanelRunningTest(unittest.TestCase):
+class ItermScriptRunningTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.address = PanelAddress(Path(self.tmp.name) / "panel-address.json")
@@ -49,15 +49,15 @@ class ItermPanelRunningTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_running_only_while_something_listens_on_its_saved_address(self):
-        self.assertFalse(iterm_panel_running(self.address))
+        self.assertFalse(iterm_script_running(self.address))
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         port = listener.getsockname()[1]
         self.address.save(f"http://127.0.0.1:{port}/raVFcSUzJHOiHH0hqCZuYJo1/")
-        self.assertTrue(iterm_panel_running(self.address))
+        self.assertTrue(iterm_script_running(self.address))
         listener.close()
-        self.assertFalse(iterm_panel_running(self.address))
+        self.assertFalse(iterm_script_running(self.address))
 
 
 if __name__ == "__main__":

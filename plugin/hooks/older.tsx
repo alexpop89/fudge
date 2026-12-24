@@ -44,7 +44,7 @@ export async function older($: EngineInterface, e: any, view: View): Promise<JSX
   ]
 }
 
-// The same match as Fudge's other panels: the text anywhere in the title, project, folder or first prompt.
+// The same match as the `fudge` view: the text anywhere in the title, project, folder or first prompt.
 function matches(one: Older, query: string): boolean {
   const needle = query.trim().toLowerCase()
   return !needle || [one.title, one.label, one.path, one.prompt].some(field => String(field ?? '').toLowerCase().includes(needle))

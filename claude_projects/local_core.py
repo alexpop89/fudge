@@ -1,6 +1,6 @@
 """The terminal panel's core: every Claude session on this machine, built from Claude Code's own files without iTerm2.
 
-It shares the state builder, pins and history with the iTerm2 panel; only where the sessions come from differs.
+It shares the state builder and pins with the iTerm2 script; only where the sessions come from differs.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Callable, Tuple
 
 from .claude_registry import DEFAULT_DIR as REGISTRY_DIR, ClaudeRegistry, attach_command, pid_alive
 from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, TranscriptCache
-from .history_view import HistoryView
+from .history_view import HistoryView, unpinned
 from .labels import CwdLabeller, ProjectLabels
 from .moves import FollowingRegistry
 from .parked import DEFAULT_DIR as PARKED_DIR
@@ -25,7 +25,6 @@ from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
 from .usage import DEFAULT_FILE as USAGE_FILE, UsageReader
 from .view_model import ViewBuilder
-from .wiring import unpinned
 
 UNKNOWN_CONVERSATION = "Can't find that conversation."
 
@@ -87,10 +86,10 @@ class LocalCore:
         problem = resume_problem(found)
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
-    def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:
-        """A session in iTerm2 gets its notification from the iTerm2 panel when that is running, so not from here too.
+    def should_notify(self, session_id: str, iterm_script_running: bool) -> bool:
+        """A session in iTerm2 gets its notification from the iTerm2 script when that is running, so not from here too.
         A moved conversation is in iTerm2 when a tab it was moved from is. Two still come (F-FBC-CR-008) when only a
-        `claude attach` tab shows it: the iTerm2 panel posts for that tab, and no record here says it is in one."""
+        `claude attach` tab shows it: the iTerm2 script posts for that tab, and no record here says it is in one."""
         ids = [session_id, *self._shown.left_behind(session_id)]
         in_iterm = any((self._store.read(one) or {}).get("in_iterm") is True for one in ids)
-        return not (iterm_panel_running and in_iterm)
+        return not (iterm_script_running and in_iterm)

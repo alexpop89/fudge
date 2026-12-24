@@ -81,7 +81,7 @@ class FollowTest(unittest.TestCase):
 
 
 class KeepCurrentTest(unittest.IsolatedAsyncioTestCase):
-    async def test_the_panel_restarts_only_when_its_check_says_so(self):
+    async def test_the_script_restarts_only_when_its_check_says_so(self):
         server = object()
         with mock.patch.object(self_update, "follow") as follow, mock.patch.object(self_update, "restart") as restart:
             await self_update.keep_current(server)

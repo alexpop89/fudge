@@ -1,4 +1,4 @@
-"""End to end without iTerm2: real registry files, hook store, renamer and HTTP server over fake sessions."""
+"""End to end without iTerm2: real registry files, hook store and HTTP server over fake sessions."""
 import asyncio
 import json
 import tempfile
@@ -9,7 +9,6 @@ from unittest import mock
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.seen_store import SeenStore
 from claude_projects.history_index import HistoryIndex
-from claude_projects.history_view import HistoryView
 from claude_projects.hook import handle
 from claude_projects.iterm_bridge import focus_session
 from claude_projects.moves import FollowingRegistry
@@ -17,20 +16,16 @@ from claude_projects.panel_address import PanelAddress
 from claude_projects.iterm_launcher import ItermLauncher
 from claude_projects.iterm_source import ItermSessionSource
 from claude_projects.iterm_terminal import ItermTerminal
-from claude_projects.labels import CwdLabeller, ProjectLabels
 from claude_projects.projects import ProjectResolver
-from claude_projects.renamer import SessionRenamer, Timing
 from claude_projects.resumer import Resumer
 from claude_projects.open_conversations import OpenConversations
 from claude_projects.pins import PinnedConversations, PinStore
 from claude_projects.server import PanelServer
 from claude_projects.session_details import DetailsLookup
 from claude_projects.status_store import StatusStore
-from claude_projects.usage import UsageReader
 from claude_projects.view_model import ViewBuilder
-from claude_projects.server import Asset
-from claude_projects.wiring import Services, assets_digest, build_routes, load_assets
-from tests.support import (IDLE_SCREEN, FakeApp, FakeSession, FakeTab, FakeWindow, FakeTabFactory, claude_session,
+from claude_projects.wiring import Services, build_routes
+from tests.support import (FakeApp, FakeSession, FakeTab, FakeWindow, FakeTabFactory, claude_session,
                            cli_user, end_notice, http_request, write_transcript)
 
 CLI_ID = "11111111-1111-4111-8111-111111111111"
@@ -41,22 +36,17 @@ BUILD_ID = "55555555-5555-4555-8555-555555555555"
 
 
 class FakeClaudeSession(FakeSession):
-    """Acts like Claude Code at an idle prompt: typing /rename updates its registry entry."""
+    """A session whose Claude registry entry the test can change."""
 
     def __init__(self, session_id, path, pid, registry_dir):
         super().__init__(session_id, processTitle="claude", commandLine="claude", autoName="✳ pawpy sleep fix",
                          path=path, jobPid=pid)
-        self.entry_path, self.screen = registry_dir / f"{pid}.json", list(IDLE_SCREEN)
+        self.entry_path = registry_dir / f"{pid}.json"
         self.write_entry(pid=pid, cwd=path, status="idle", name="pawpy-3f", nameSource="derived")
 
     def write_entry(self, **fields):
         entry = json.loads(self.entry_path.read_text()) if self.entry_path.exists() else {}
         self.entry_path.write_text(json.dumps(dict(entry, **fields)))
-
-    async def async_send_text(self, text, suppress_broadcast=False):
-        await super().async_send_text(text, suppress_broadcast)
-        if text.startswith("/rename ") and text.endswith("\r"):
-            self.write_entry(name=text[len("/rename "):-1], nameSource="user")
 
 
 class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
@@ -72,22 +62,16 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.pawpy = FakeClaudeSession("S-PAWPY", "/Users/me/p/pawpy", 9308, base / "sessions")
         self.app = app = FakeApp(FakeWindow(FakeTab(self.byte), FakeTab(self.pawpy)))
         terminal = ItermTerminal(app)
-        self.pins = PinStore(base / "pins.json")
-        pinned = PinnedConversations(self.pins, HistoryIndex(self.projects), ProjectResolver(git_root=lambda cwd: None))
-        shown = FollowingRegistry(registry)  # as app.py wires it
-        builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), ProjectResolver(git_root=lambda cwd: None),
-                              pinned, home="/Users/me")
-        renamer = SessionRenamer(terminal, shown, Timing(confirm_timeout=1.0, poll_interval=0.01))
-        self.write_history()
         resolver = ProjectResolver(git_root=lambda cwd: None)
+        pinned = PinnedConversations(PinStore(base / "pins.json"), HistoryIndex(self.projects), resolver)
+        shown = FollowingRegistry(registry)  # as app.py wires it
+        builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), resolver, pinned, home="/Users/me")
+        self.write_history()
         opened = OpenConversations(registry, lambda tab_id: app.get_session_by_id(tab_id) is not None)
-        history = HistoryView(HistoryIndex(self.projects), opened, CwdLabeller(resolver, ProjectLabels("/Users/me")))
         self.new_tab = FakeSession("S-NEW")
         self.factory = FakeTabFactory(self.new_tab)
         resumer = Resumer(HistoryIndex(self.projects), opened, ItermLauncher(self.factory))
-        self.usage_file = base / "usage-cache.json"
-        services = Services(ItermSessionSource(app), builder, terminal, renamer, history, resumer, UsageReader(self.usage_file), self.pins)
-        self.server = PanelServer(build_routes(services, load_assets()))
+        self.server = PanelServer(build_routes(Services(ItermSessionSource(app), builder, terminal, resumer, opened)))
         self.base = await self.server.start()
 
     def write_history(self):
@@ -116,7 +100,7 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.hook("UserPromptSubmit", "S-BYTE")
         sessions = await self.sessions()
         self.assertEqual((sessions["S-BYTE"]["status"], sessions["S-PAWPY"]["status"]), ("working", "idle"))
-        self.assertEqual((sessions["S-PAWPY"]["name"], sessions["S-PAWPY"]["shortcut"]), ("pawpy sleep fix", "⌘2"))
+        self.assertEqual(sessions["S-PAWPY"]["name"], "pawpy sleep fix")
 
     async def test_session_end_returns_hook_only_session_to_unknown(self):
         self.hook("PermissionRequest", "S-BYTE")
@@ -160,54 +144,6 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         write_transcript(self.projects, LAUNCHER_ID, [prompt, end_notice("b1")])  # no turn ends, so no Stop reaches the hook
         self.assertEqual((await self.sessions())["S-PAWPY"]["agents"], [])
 
-    async def test_state_carries_plan_usage_from_the_status_line_cache(self):
-        status, _, body = await http_request(self.base + "state")
-        self.assertIsNone(json.loads(body)["usage"])
-        week = {"utilization": 21, "resets_at": "2026-11-28T23:59:59+00:00"}
-        self.usage_file.write_text(json.dumps({"timestamp": 1795594000000, "data": {"seven_day": week}}))
-        status, _, body = await http_request(self.base + "state")
-        self.assertEqual([(l["label"], l["percent"]) for l in json.loads(body)["usage"]["limits"]], [("Week", 21)])
-
-    async def test_state_carries_a_fingerprint_of_the_panel_files(self):
-        status, _, body = await http_request(self.base + "state")
-        self.assertEqual(json.loads(body)["build"], assets_digest(load_assets()))
-
-    def test_the_fingerprint_changes_with_any_panel_file(self):
-        assets = load_assets()
-        changed = dict(assets, **{"panel.js": Asset(assets["panel.js"].content_type, assets["panel.js"].body + b"\n")})
-        self.assertEqual(assets_digest(assets), assets_digest(load_assets()))
-        self.assertNotEqual(assets_digest(assets), assets_digest(changed))
-
-    async def test_a_pinned_conversation_moves_from_older_to_its_project_until_unpinned(self):
-        status, _, _ = await http_request(f"{self.base}pin?id={CLI_ID}&on=1", method="POST")
-        self.assertEqual(status, 204)
-        state = json.loads((await http_request(self.base + "state"))[2])
-        pinned = [(p["label"], s["name"], s["status"]) for p in state["projects"] for s in p["sessions"] if s["id"] == CLI_ID]
-        self.assertEqual(pinned, [("pawpy", "fix sleep log", "closed")])
-        older = json.loads((await http_request(self.base + "history"))[2])["conversations"]
-        self.assertNotIn(CLI_ID, [row["id"] for row in older])
-        await http_request(f"{self.base}pin?id={CLI_ID}&on=0", method="POST")
-        older = json.loads((await http_request(self.base + "history"))[2])["conversations"]
-        self.assertIn(CLI_ID, [row["id"] for row in older])
-
-    async def test_rename_from_the_panel_renames_claude(self):
-        status, _, body = await http_request(self.base + "rename?id=S-PAWPY&name=sleep+logging", "POST")
-        self.assertEqual((status, json.loads(body)), (200, {"ok": True, "name": "sleep logging"}))
-        self.assertEqual(self.pawpy.sent, [("/rename sleep logging\r", True)])
-        self.assertEqual((await self.sessions())["S-PAWPY"]["name"], "sleep logging")
-
-    async def test_rename_refused_while_claude_is_busy(self):
-        self.pawpy.write_entry(status="busy")
-        status, _, body = await http_request(self.base + "rename?id=S-PAWPY&name=x", "POST")
-        self.assertEqual(status, 409)
-        self.assertIn("busy", json.loads(body)["error"])
-        self.assertEqual(self.pawpy.sent, [])
-
-    async def test_rename_refused_without_a_claude_registry_entry(self):
-        status, _, body = await http_request(self.base + "rename?id=S-BYTE&name=x", "POST")
-        self.assertEqual((status, self.byte.sent), (409, []))
-        self.assertIn("isn't running Claude", json.loads(body)["error"])
-
     def move_to_the_background(self, new):
         """The background service runs `new`, and the process in pawpy's tab is parked on it."""
         entry = {"sessionId": new, "cwd": str(self.workdir), "kind": "bg", "jobId": new[:8], "status": "busy"}
@@ -219,8 +155,6 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.move_to_the_background(BUILD_ID)
         row = (await self.sessions())["S-PAWPY"]
         self.assertEqual((row["conversation"], row["status"]), (BUILD_ID, "working"))
-        status, _, _ = await http_request(self.base + "rename?id=S-PAWPY&name=x", "POST")
-        self.assertEqual((status, self.pawpy.sent), (409, []))  # it is busy, whatever the copy says
         address = PanelAddress(self.tmp_sessions().parent / "panel-address.json")
         address.save(self.base)
         self.assertEqual(await asyncio.to_thread(focus_session, BUILD_ID, address, self.tmp_sessions()), "")
@@ -230,30 +164,18 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         status, _, _ = await http_request(self.base + "focus?id=S-BYTE", "POST")
         self.assertEqual((status, self.byte.activations, self.pawpy.activations), (204, [(True, True)], []))
 
-    async def test_history_lists_only_inactive_interactive_conversations(self):
-        status, _, body = await http_request(self.base + "history")
-        payload = json.loads(body)
-        self.assertEqual((status, [row["id"] for row in payload["conversations"]], payload["total"]), (200, [CLI_ID], 1))
-        self.assertEqual(payload["conversations"][0]["label"], "pawpy")
-
     async def test_resume_types_the_exact_command_into_a_new_tab(self):
         status, _, body = await http_request(self.base + f"resume?id={CLI_ID}", "POST")
         self.assertEqual((status, json.loads(body)), (200, {"ok": True}))
         self.assertEqual(self.factory.calls, 1)
         self.assertEqual(self.new_tab.sent, [(f"cd {self.workdir} && claude --resume {CLI_ID}\r", True)])
 
-    async def test_a_resumed_conversation_leaves_older_until_its_tab_closes(self):
+    async def test_a_resumed_conversation_cannot_be_resumed_again_until_its_tab_closes(self):
         await http_request(self.base + f"resume?id={CLI_ID}", "POST")
         self.app.windows[0].tabs.append(FakeTab(self.new_tab))
-        self.assertNotIn(CLI_ID, await self.history_ids())
         self.assertEqual((await http_request(self.base + f"resume?id={CLI_ID}", "POST"))[0], 409)
         self.app.windows[0].tabs.pop()
-        self.assertIn(CLI_ID, await self.history_ids())
         self.assertEqual((await http_request(self.base + f"resume?id={CLI_ID}", "POST"))[0], 200)
-
-    async def history_ids(self):
-        _, _, body = await http_request(self.base + "history")
-        return [row["id"] for row in json.loads(body)["conversations"]]
 
     async def test_resume_of_an_sdk_conversation_is_404(self):
         self.assertEqual((await http_request(self.base + f"resume?id={SDK_ID}", "POST"))[0], 404)
@@ -263,20 +185,6 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         status, _, body = await http_request(self.base + f"resume?id={LIVE_ID}", "POST")
         self.assertEqual((status, json.loads(body)["error"]), (409, "That conversation is already open."))
         self.assertEqual(self.new_tab.sent, [])
-
-    async def test_real_static_assets_are_served(self):
-        expectations = (("", "text/html", b'type="module" src="panel.js"'), ("", "text/html", b'id="older-search"'),
-                        ("older.js", "text/javascript", b"createOlder"), ("panel.js", "text/javascript", b"function render"),
-                        ("dom.js", "text/javascript", b"export function el"), ("menu.js", "text/javascript", b"createMenu"),
-                        ("rename.js", "text/javascript", b"createRenamer"), ("panel.css", "text/css", b".rename-input"),
-                        ("needs.js", "text/javascript", b"renderNeeds"), ("agents.js", "text/javascript", b"agentList"),
-                        ("live.css", "text/css", b".needs-header"), ("usage.js", "text/javascript", b"renderUsage"), ("pins.js", "text/javascript", b"closedItem"))
-        for path, kind, snippet in expectations:
-            with self.subTest(path=path):
-                status, headers, body = await http_request(self.base + path)
-                self.assertEqual(status, 200)
-                self.assertTrue(headers["Content-Type"].startswith(kind))
-                self.assertIn(snippet, body)
 
 
 if __name__ == "__main__":

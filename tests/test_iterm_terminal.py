@@ -6,7 +6,7 @@ from tests.support import FakeApp, FakeTab, FakeWindow, claude_session
 
 class ItermTerminalTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.session = claude_session("a", "Chat", "/r", pid=77)
+        self.session = claude_session("a", "Chat", "/r")
         self.session.screen = ["first", "❯"]
         self.terminal = ItermTerminal(FakeApp(FakeWindow(FakeTab(self.session))))
 
@@ -17,11 +17,6 @@ class ItermTerminalTest(unittest.IsolatedAsyncioTestCase):
     async def test_focus_unknown_session(self):
         self.assertFalse(await self.terminal.focus("gone"))
 
-    async def test_pid_of(self):
-        self.assertEqual(await self.terminal.pid_of("a"), 77)
-        self.session.variables["jobPid"] = "not a pid"
-        self.assertIsNone(await self.terminal.pid_of("a"))
-
     async def test_screen_lines(self):
         self.assertEqual(await self.terminal.screen_lines("a"), ["first", "❯"])
 
@@ -30,7 +25,7 @@ class ItermTerminalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.sent, [("/rename x\r", True)])
 
     async def test_closed_session_raises_session_gone(self):
-        for call in (self.terminal.pid_of("gone"), self.terminal.screen_lines("gone"), self.terminal.send_text("gone", "x")):
+        for call in (self.terminal.screen_lines("gone"), self.terminal.send_text("gone", "x")):
             with self.subTest(call=call.__qualname__):
                 with self.assertRaises(SessionGone):
                     await call

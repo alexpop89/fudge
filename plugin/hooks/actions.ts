@@ -30,7 +30,7 @@ async function openSession($: $, conversation: string, status: string): Promise<
 // True when the conversation opened, or its resume command was copied.
 export async function openClosed($: $, id: string): Promise<boolean> {
   const ran = await runFudge($, ['--open', id])
-  if (ran?.exitCode === 2) return copyResume($, id) // no iTerm2 panel running to open it in
+  if (ran?.exitCode === 2) return copyResume($, id) // no iTerm2 script running to open it in
   $.ui.toast(ran?.exitCode === 0 ? 'Opened in a new iTerm2 tab.' : ran?.stderr.trim() || "Fudge isn't installed.")
   return ran?.exitCode === 0
 }

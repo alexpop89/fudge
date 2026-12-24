@@ -129,7 +129,7 @@ class PinnedConversationsTest(unittest.TestCase):
         rows = self.pinned.closed(live=set())
         self.assertEqual([(root, row["name"]) for root, row in rows], [("/p/pawpy", "Paywall copy"), ("/p/pawpy", "Old widget fix")])
         self.assertEqual(rows[0][1], {"id": B, "conversation": B, "name": "Paywall copy", "status": "closed", "pinned": True,
-                                      "updated": 300, "since": None, "shortcut": "", "order": 10_000, "agents": []})
+                                      "updated": 300, "since": None, "order": 10_000, "agents": []})
 
     def test_open_ones_are_left_to_the_live_rows(self):
         self.assertEqual([row["id"] for _, row in self.pinned.closed(live={B})], [A])

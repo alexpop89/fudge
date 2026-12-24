@@ -87,7 +87,7 @@ class ParkingTest(unittest.TestCase):
 
     def list_anyway(self):
         """Lists the conversation whatever the registry says now, as a list read a moment earlier would."""
-        snapshot = SessionSnapshot(ID, "Fix login", str(self.folder), "", PID)
+        snapshot = SessionSnapshot(ID, "Fix login", str(self.folder), PID)
         source = mock.patch.object(parking, "RegistrySessionSource",
                                    return_value=mock.Mock(snapshots=lambda: [snapshot]))
         source.start()
