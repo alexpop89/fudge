@@ -33,9 +33,10 @@ Inspired by [Herdr](https://herdr.dev), built for people who'd rather stay in iT
 
 - **Sessions grouped by project.** Every Claude Code session in iTerm2, grouped by the git repository it runs in, with its status: working, waiting on you, finished, or idle. Click one to jump to its tab.
 - **Needs you.** Sessions waiting on you (a question, a permission prompt, a plan to approve) are listed at the top, longest wait first. Their tab turns red, and you get a notification. Clicking the notification takes you to the session.
-- **Finished.** A session that finishes a turn while you're looking at another tab moves to Finished and its tab turns green, until you look at it.
+- **Finished.** A session that finishes a turn while you're looking at another tab moves to Finished and its tab turns green, until you look at it or, if it has been [parked](#parking), open it again.
 - **Background work.** What a session has running in the background shows up under it, with how long it's been running: the subagents it starts, with their task; the commands it runs in the background itself, such as a test run or a dev server; and the headless `claude -p` runs it launches, such as a background build, by the name of the folder each one works in. Each row goes away when its work ends. An agent waiting on its own background command (a test run, a build) stays listed as *waiting* until it's really done.
 - **Pins.** Right-click any conversation, open or closed, and pin it. It stays under its project until you unpin it, and a closed one resumes in a new tab with a double-click.
+- **Parking.** A conversation you leave open for later keeps using memory and CPU. From the pane inside Claude Code, Fudge can end that conversation's process and keep it in the list, when you ask or by itself after a while, and a click brings it back with its whole history. See [Parking](#parking).
 - **Older conversations.** Search your past conversations and resume any of them in a new tab.
 - **Names.** Rename a session from the panel (F2), and conversations you never named get a name automatically after five minutes. A name you give always wins.
 - **Plan usage.** Weekly usage and time until reset at the bottom, with a warning if you're on track to run out before the reset.
@@ -97,7 +98,7 @@ Fudge updates the moment something changes: a session starts waiting on you, fin
 
 The list scrolls under the plan usage, which stays on the bottom rows.
 
-Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. A conversation you move to Claude Code's background keeps one row, with its live state, its pin and its background work, including the background commands and `claude -p` runs already running when you moved it; subagents stop at the move. Clicking it goes to the iTerm2 tab that shows it, which after the left arrow is the one you moved it from; with no such tab it runs `claude attach` in a new one, or, without the iTerm2 panel, copies that command. Older conversations sits at the foot of the pane, folded: click it to list and search everything you're not running, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`. Claude Code loads the pane when a conversation starts, so after an update an open conversation keeps its pane until you start a new one or type `/reload-plugins`; see [Updates](#updates).
+Click a session to switch to its iTerm2 tab, click a closed pinned conversation to open it in a new tab, click a project to fold it, and click the `⚲` at the end of a row to pin or unpin. A conversation you move to Claude Code's background keeps one row, with its live state, its pin and its background work, including the background commands and `claude -p` runs already running when you moved it; subagents stop at the move. Clicking it goes to the iTerm2 tab that shows it, which after the left arrow is the one you moved it from; with no such tab it runs `claude attach` in a new one, or, without the iTerm2 panel, copies that command. Older conversations sits at the foot of the pane, folded: click it to list and search every conversation not listed above it, and click one to open it in a new tab. The pane needs the Fudge install above: it reads your sessions through `~/.config/fudge/fudge`. Claude Code loads the pane when a conversation starts, so after an update an open conversation keeps its pane until you start a new one or type `/reload-plugins`; see [Updates](#updates).
 
 Where Fudge shows is up to its Side setting. Right, the default, is the pane, and Claude Code decides where that sits: beside the chat in its fullscreen layout once the window is at least 110 columns wide, otherwise above the prompt. A plugin can't move it. Bottom puts Fudge's list in the band right above the prompt instead, at any width, in place of its one-line news.
 
@@ -106,10 +107,53 @@ Its settings are behind **⚙ Settings** at the top right of Fudge: click a side
 | Option | Default | What it does |
 |---|---|---|
 | `side` | right | Right: the pane. Bottom: the list in the band above the prompt. |
+| `park_after_seconds` | 21600, 6 hours (at least 60) | How long a conversation stays in Finished before Fudge [parks](#parking) it by itself. |
+| `park_idle_after_seconds` | 3600, 1 hour (at least 60) | How long after you last looked at an idle conversation Fudge parks it by itself. To turn automatic parking off, see [Parking](#parking). |
 | `older_refresh_seconds` | 60 (at least 5) | While Older conversations is open, how old its list may get before Fudge reads your transcripts again. |
 | `older_timeout_seconds` | 30 (at least 1) | How long one read of your history may run before Fudge gives up and says so. |
 | `poll_seconds` | 10 (at least 1) | How often the Fudge in the tab you're looking at checks for anything it wasn't told about, and brings its ages up to date. Changes Fudge is told about show at once. |
 | `terminal_query_seconds` | 2 (at least 0.5) | How long Fudge waits for tmux or WezTerm to say which tab and split a session is in. |
+
+### Parking
+
+A conversation you leave open for later keeps its Claude Code process running, with the memory and CPU that takes. Parking ends the process and keeps the conversation. It stays in the pane's list, dim under its project and marked `parked`, and a finished one stays in Finished too. In one measurement, parking gave back about 870 MB in under a second.
+
+The parked tab or split stays open. Claude Code has closed in it, as if you had quit, so you find your ordinary shell prompt there, under the two lines Claude Code leaves when it closes:
+
+```
+Resume this session with:
+claude --resume 3b1f6c2a-8d4e-4f7b-9a50-2c6e7d1b9f03
+```
+
+To get the conversation back, click its row in Fudge. With the Fudge iTerm2 panel running, it opens in a new iTerm2 tab; otherwise Fudge copies the command that resumes it, and you paste that into a terminal. Or go to the parked tab and run the `claude --resume` command you find there. Either way the whole history comes back. (A tab that runs `claude` with no shell under it closes, as it does when you quit; its row in Fudge stays.)
+
+To park a conversation yourself, press **Park** on its row, in Finished or, for an idle one, under its project, however recent it is. If Fudge won't park it, it says why. The small ✕ on a parked row takes it off the list: the conversation moves to Older conversations and nothing in it is lost. A pinned one keeps its pin, and so its row.
+
+The pane also parks by itself: a conversation that has been in Finished for 6 hours, and an idle one, which is one you've already seen, 1 hour after you last looked at it. Hours your Mac sleeps count, so in the morning you may find yesterday's conversations parked.
+
+To keep that from ever happening, set both `park_after_seconds` and `park_idle_after_seconds` to a very large number, such as 31536000 (a year). One alone isn't enough: a finished conversation becomes idle once you look at it, and then the second option parks it.
+
+Fudge never parks, when you ask or by itself:
+
+- a conversation that is working, waiting for you, or running a command you typed with `!`;
+- one with background commands, `claude -p` runs or subagents listed under it;
+- one with something scheduled: a reminder, a loop or a repeating job;
+- one where it can't know whether something is scheduled, until that conversation next finishes a turn: its last turn was interrupted or ended on an error or a usage limit, it was opened or cleared and has had no turn since, or it last finished before you updated Fudge to a version with parking;
+- one suspended with Ctrl-Z, one moved to Claude Code's background, or one that another app runs, such as an editor extension.
+
+By itself, Fudge also leaves alone the conversation you were last in, and an idle one until the Fudge plugin in it has seen you leave. For that, the terminal has to report focus (in tmux, `set -g focus-events on`). In a terminal that doesn't, no idle conversation is parked by itself, and a finished one only while the Fudge iTerm2 panel runs or when the plugin isn't loaded in it; **Park** still works. An idle conversation that was already open when you updated Fudge to a version with parking is left alone too, until you type `/reload-plugins` in it.
+
+Before you rely on parking, know that:
+
+- A message you typed but didn't send is lost when its conversation is parked.
+- A conversation you can see on screen may be parked by itself when Fudge can't tell you're looking at it: its terminal reported no focus for its whole limit, as in a second window or with a Claude Code survey left unanswered, or it's a finished one without the Fudge plugin loaded. Its terminal drops to the shell prompt, an unsent message is lost, and a click on its row brings the conversation back.
+- A prompt you send in the very instant of parking, about 25 milliseconds, ends with the process.
+- Pressing **Park** in the first seconds after a conversation finishes can cut off another plugin's end-of-turn hook.
+- A process Claude Code doesn't report, such as one a command started with `&`, isn't protected and may end with the conversation.
+- The flags and shell variables a conversation was started with, such as `--mcp-config`, `--settings`, `--add-dir` or a permission mode, don't come back with its history. They have to come from your `claude` alias, or you type them again.
+- A conversation you drive from your phone through Remote Control is parked too, by default after 6 hours in Finished or 1 hour idle without a turn. It resumes whole on your Mac, but you can't resume it from the phone.
+- Claude Code deletes a conversation nobody has written in for 30 days, and a parked one can't be opened after that. Its `cleanupPeriodDays` setting changes how long that is.
+- A conversation started with `claude --worktree` keeps its folder, branch and uncommitted files, and resumes in the same place.
 
 ## In any terminal
 
@@ -126,6 +170,13 @@ Outside iTerm2 it can't switch you to a session's tab, rename sessions or colour
 - **Finished** clears when you select the session in the panel, because it can't see which tab you're looking at.
 - **Resume** copies the `claude --resume` command (`claude attach` for a conversation in the background) for you to paste into a terminal.
 - **Notifications** for sessions running in iTerm2 come from the iTerm2 panel when that's running, so you never get two.
+
+This panel doesn't [park](#parking), but the command does. `--park` parks a conversation that has been left alone for at least that many seconds (0 for any age), or says why it won't. `--unpark` takes a parked one off the list, as its ✕ does. `--json` prints each conversation's id.
+
+```sh
+~/.config/fudge/fudge --park <id> <seconds>
+~/.config/fudge/fudge --unpark <id>
+```
 
 ## Uninstall
 
@@ -157,7 +208,8 @@ Everything stays on your Mac.
 
 - The panel is served from a small web server bound to `127.0.0.1`, behind a random token that only the iTerm2 panel knows.
 - Fudge reads Claude Code's own files in `~/.claude` (the session registry and transcripts, including the last part of a session's transcript while its background commands run, to see when each one finishes) and never writes to them. The only Claude Code files it changes are `settings.json`, at install and uninstall, and, as each session starts, the environment file Claude Code hands Fudge's hook for it (`CLAUDE_ENV_FILE`), where it adds one line, `export FUDGE_LAUNCHED_BY=<session id>`, so the `claude -p` runs that session launches can name it.
-- Its own files live in `~/.cache/claude-projects` (each session's status and background work, readable only by you) and `~/.local/state/claude-projects/pins.json` (your pins).
+- [Parking](#parking) ends a Claude Code process, only when you ask or when one of its two limits passes. It never edits or deletes a conversation.
+- Its own files live in `~/.cache/claude-projects` (each session's status and background work, and in `parked` a record of each conversation it parked, readable only by you) and `~/.local/state/claude-projects/pins.json` (your pins).
 - **Automatic naming** is the one feature that talks to a model: it runs `claude -p --model haiku` with the prompts you typed in that conversation to suggest a name. It uses your own Claude login, and each name is one small request.
 - **The usage footer** makes no network calls of its own. It reads `~/.claude/.usage-cache.json`, which some status line scripts write (for example ContextBricks). Without that file, the footer stays hidden.
 
@@ -166,7 +218,7 @@ Everything stays on your Mac.
 - Fudge types into a terminal only to rename a session, and only when Claude is idle at an empty prompt, so it never interferes with a question or a half-written message.
 - A `claude -p` run shows under the session that launched it when it runs with `CLAUDE_CODE_SESSION_ATTENDED=0` and was started from that session's own commands. A session tells the runs it launches who it is when it starts, so one started before Fudge did that lists them only after a restart.
 - `claude -p` runs that a hook or another plugin starts aren't listed, and one started as a background command shows twice, once as the command and once as the run. After a `/clear`, the background commands and runs a session started before it keep showing under it in the Claude Code pane and the `fudge` view until each ends (with Claude Code 2.1.214 or later); the iTerm2 panel keeps only the runs. Subagents started before a `/clear` drop out of the list.
-- Finished is shared by every Fudge panel and survives restarts. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
+- Finished is shared by every Fudge panel and survives restarts, except that parked conversations show only in the pane inside Claude Code: the `fudge` view and the iTerm2 panel list them under Older conversations. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
 - If the panel ever says it can't reach the script, check **Scripts > Manage > Console** in iTerm2 for errors.
 
 ## Development
