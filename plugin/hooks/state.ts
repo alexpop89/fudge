@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Snapshot } from '../types'
 
-import { mayBeLooking } from './front'
+import { markOwnSeen, mayBeLooking } from './front'
 import { fudgePath } from './run'
 import { settings } from './settings'
 
@@ -12,7 +12,6 @@ import { settings } from './settings'
 // Fudges checking out of step share a rebuild while each still sees data no older than half its interval.
 
 const CACHE = '.cache/claude-projects/pane-state.json'
-const SEEN = '.cache/claude-projects/seen' // when each conversation was last seen, shared by every Fudge panel
 
 // Change a tag when that value's fields change: it declines what an earlier version stored.
 // The engine lists the state each file touches, so each file declares the slots it uses (same key, same slot).
@@ -27,7 +26,7 @@ export async function refresh($: $, force = false, after = 0): Promise<Snapshot 
     const home = (await $.env.get('HOME')) ?? ''
     const next = (force ? null : await cached($, home, after)) ?? (await rebuild($, home))
     if (next === null) return null
-    if (next.iterm_panel === false && (await finishedUnderYourEyes($, next))) await markOwnSeen($, home)
+    if (await ownLookDue($, next)) await markOwnSeen($)
     await update($, snapshot, () => next)
     return next
   } catch (error) {
@@ -36,21 +35,17 @@ export async function refresh($: $, force = false, after = 0): Promise<Snapshot 
   }
 }
 
-// Without the iTerm2 panel to say which session is in front of you, the one this Fudge sits in is, while its split
-// has focus (or the terminal can't say). Marked only when it shows as finished, so the mark changes the snapshot
-// once: a mark on every refresh would wake every watching Fudge, whose own marks would wake this one.
-async function finishedUnderYourEyes($: $, state: Snapshot): Promise<boolean> {
+// Whether the conversation this Fudge sits in is due a mark. Finished: without the iTerm2 panel to say which session
+// is in front of you, this one is, while its split has focus (or the terminal can't say). Idle: its look is renewed at
+// half the idle park limit, so in front of you it never reaches the limit. Rarely either way: a mark on every refresh
+// would wake every watching Fudge, whose own marks would wake this one. `refresh` runs only for the Fudge in front, at
+// a session's start and on a click, so nothing here asks whether its tab is in front.
+async function ownLookDue($: $, state: Snapshot): Promise<boolean> {
   const own = await $.session.id()
-  const finished = state.projects.some(project => project.sessions.some(session => (session.conversation || session.id) === own && session.status === 'done'))
-  return finished && (await mayBeLooking($))
-}
-
-async function markOwnSeen($: $, home: string): Promise<void> {
-  try {
-    await $.fs.write(`${home}/${SEEN}/${await $.session.id()}.json`, JSON.stringify({ at: (await $.clock.now()) / 1000 }))
-  } catch {
-    // the seen folder appears with fudge's first run; until then there's nothing to keep in step
-  }
+  const row = state.projects.flatMap(project => project.sessions).find(one => (one.conversation || one.id) === own)
+  if (row?.status === 'done') return state.iterm_panel === false && (await mayBeLooking($))
+  if (row?.status !== 'idle' || row.seen === undefined) return false
+  return (await $.clock.now()) / 1000 - row.seen > settings().parkIdleAfterSeconds / 2
 }
 
 async function cached($: $, home: string, after: number): Promise<Snapshot | null> {

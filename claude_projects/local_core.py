@@ -15,6 +15,7 @@ from .history_index import DEFAULT_DIR as PROJECTS_DIR, HistoryIndex, Transcript
 from .history_view import HistoryView
 from .labels import CwdLabeller, ProjectLabels
 from .moves import FollowingRegistry
+from .parked import DEFAULT_DIR as PARKED_DIR
 from .pins import DEFAULT_FILE as PINS_FILE, FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
@@ -29,6 +30,11 @@ from .wiring import unpinned
 UNKNOWN_CONVERSATION = "Can't find that conversation."
 
 
+def resume_problem(found) -> str:
+    """Why the conversation whose transcript read gave `found` can't be opened again, or ""."""
+    return (folder_problem(found[0].cwd) or "") if found else UNKNOWN_CONVERSATION
+
+
 @dataclass(frozen=True)
 class LocalPaths:
     registry: Path = REGISTRY_DIR
@@ -38,6 +44,7 @@ class LocalPaths:
     usage: Path = USAGE_FILE
     home: str = os.path.expanduser("~")
     seen: Path = SEEN_DIR
+    parked: Path = PARKED_DIR
 
 
 class LocalCore:
@@ -77,7 +84,7 @@ class LocalCore:
         if conversation_id in self._registry.live_session_ids():
             return "", ALREADY_OPEN
         found = self._transcripts.get(conversation_id)
-        problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION
+        problem = resume_problem(found)
         return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {conversation_id}", "")
 
     def should_notify(self, session_id: str, iterm_panel_running: bool) -> bool:

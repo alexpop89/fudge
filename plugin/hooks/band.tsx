@@ -1,9 +1,9 @@
 import { atom, read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import { openSession } from './actions'
+import { openRow } from './actions'
 import { age, clip } from './format'
-import { pane } from './pane'
+import { listedAs, pane } from './pane'
 import { showsInBand } from './place'
 
 // One line above the prompt in every Claude session, only while something needs you or finished elsewhere,
@@ -29,7 +29,7 @@ export async function band($: $, e: any, next: (e: any) => Promise<any>): Promis
   const own = await $.session.id() // the session you're typing in needs no news about itself
   const rows = state === null ? [] : ['waiting', 'done'].flatMap(status => state.projects
     .flatMap(project => project.sessions.map(session => ({ session, label: project.label })))
-    .filter(({ session }) => session.status === status && session.id !== own)
+    .filter(({ session }) => listedAs(session) === status && session.id !== own)
     .sort((a, b) => (a.session.since ?? 0) - (b.session.since ?? 0)))
   if (rows.length === 0) return withFocus(await next(e)) // nothing to say: the band stays as Claude Code has it
   const now = (await $.clock.now()) / 1000
@@ -37,9 +37,9 @@ export async function band($: $, e: any, next: (e: any) => Promise<any>): Promis
   return withFocus(
     <Box flexDirection="column">
       {rows.slice(0, SHOWN).map(({ session, label }) => (
-        <Button key={`band:${session.id}`} plain onPress={() => openSession($, session.conversation || session.id, session.status)}>
-          <Text color={TONE[session.status]}>● </Text>{clip(session.name, room)}
-          <Text color="subtle"> {VERB[session.status]} · {label} · {age(session.since ?? now, now)}</Text>
+        <Button key={`band:${session.id}`} plain onPress={() => openRow($, session)}>
+          <Text color={TONE[listedAs(session)]}>● </Text>{clip(session.name, room)}
+          <Text color="subtle"> {VERB[listedAs(session)]} · {label} · {age(session.since ?? now, now)}</Text>
         </Button>
       ))}
       {rows.length > SHOWN ? <Text color="subtle">+{rows.length - SHOWN} more · /fudge for the list</Text> : null}

@@ -4,19 +4,22 @@
 <!-- PROJECT: fill via the qa capability -->
 
 ## Risk-driven prioritization
-<!-- PROJECT: fill via the qa capability -->
+Parking is the riskiest thing Fudge does: it ends a process the user may be working in. So everything that must refuse a park is tested case by case, each case with its reason, no signal sent and no record written.
 
 ## Test layers
-<!-- PROJECT: fill via the qa capability -->
+- Python unit tests, `python3 -m unittest`. Parking runs there on a fake machine: temporary copies of Claude Code's files, and processes, a clock and a kill that belong to the test.
+- Pane tests, `claude plugin test plugin`: what the Claude Code pane shows, asks Fudge to do, and parks by itself, with the clock, the files and every command answered by the test.
+- One check on real conversations, only for a change to how parking decides or signals.
 
 ## Confidence vs effort tradeoffs
 <!-- PROJECT: fill via the qa capability -->
 
 ## Test data strategy
-<!-- PROJECT: fill via the qa capability -->
+- No parking test reaches the developer's home, their conversations or a process it didn't start. The kill only records what it was asked, and asking for the real Mac raises an error, except in the script tests, which run the real `fudge` in an empty home of their own, where no conversation can be found. The one real process a test stops is a `sleep` it started itself.
+- The check on real conversations starts its own, keeps every list automatic parking reads limited to those, confirms before any signal that the process is one it started, and removes them all at the end.
 
 ## Execution cadence
-<!-- PROJECT: fill via the qa capability -->
+Both suites run before every commit. The check on real conversations runs before a change to how parking decides or signals lands.
 
 ## Open questions
 <!-- PROJECT: fill via the qa capability -->

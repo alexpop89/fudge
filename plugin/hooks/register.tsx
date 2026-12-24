@@ -2,8 +2,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { showSettings } from './actions'
 import { band } from './band'
-import { isActive, noticeFocus } from './front'
+import { isActive, noticeFocus, writeFront } from './front'
 import { pane } from './pane'
+import { autoPark } from './park'
 import { keepPlace, noticeFront } from './handoff'
 import { refreshOlder } from './history'
 import { PANE } from './ids'
@@ -33,9 +34,10 @@ async function poll($: EngineInterface, after: number): Promise<void> {
 }
 
 // A `claude -p` run, which a hook or another plugin may start inside a session's split, inherits that split's
-// terminal but has no person at it: it shows no Fudge, keeps no records and watches nothing. Until session.start
-// says, a session counts as one with a person at it, so a watch is never lost to the order events arrive in.
-let interactive = true
+// terminal but has no person at it: it shows no Fudge, keeps no records and acts on no file change. Unknown until
+// session.start says, and classic.SessionStart can come first. Until then a watch counts the session as attended,
+// so none is lost to the order events arrive in, but front.json waits for a person known to be there.
+let interactive: boolean | undefined
 
 // One check at a time: a change that lands during one runs one more after it, however many arrived.
 let checking = false
@@ -51,7 +53,7 @@ async function check($: EngineInterface, after: number): Promise<void> {
 }
 
 async function changed($: EngineInterface): Promise<void> {
-  if (!interactive) return
+  if (interactive === false) return
   await yieldToOtherSplits($)
   if (await isActive($)) await check($, (await $.clock.now()) / 1000)
 }
@@ -62,9 +64,13 @@ async function focusMoved($: EngineInterface, data: any): Promise<object> {
   return {}
 }
 
+// Automatic parking never delays a session start, a check or a file change; one in flight per Fudge.
+// So it is asked here alone, after the check: no hook waits on this timer.
 async function tick($: EngineInterface): Promise<void> {
   await yieldToOtherSplits($)
-  if (await isActive($)) await check($, 0)
+  if (!(await isActive($))) return
+  await check($, 0)
+  await autoPark($)
 }
 
 // The band scrolls Fudge's list only while the list is in it; its one-line news is the engine's to scroll.
@@ -84,7 +90,14 @@ export const register: Register = (on, options) => {
   })
 
   // Claude Code watches these from session start (and again after /clear or a compaction) for as long as it runs.
-  on('classic.SessionStart', async ($, e, next) => (interactive ? { ...(await next(e)), watchPaths: await watched($) } : next(e)))
+  on('classic.SessionStart', async ($, e, next) => {
+    if (interactive === false) return next(e)
+    // /clear and /resume are typed in the split you are in, and no focus report follows them to rename front.json.
+    // Compaction raises this hook too, with nobody there, so it names no one.
+    // The id is the input's: during a /resume, $.session.id() still names the conversation before.
+    if (interactive && (e.source === 'clear' || e.source === 'resume')) await writeFront($, e.session_id).catch(() => undefined)
+    return { ...(await next(e)), watchPaths: await watched($) }
+  })
   on('classic.FileChanged', async ($, e, next) => {
     await changed($)
     return next(e)

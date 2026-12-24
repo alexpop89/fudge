@@ -1,6 +1,8 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
+import type { Session } from '../types'
+
 import { refreshOlder } from './history'
 import { show } from './place'
 import { copyResume, runFudge } from './run'
@@ -15,7 +17,7 @@ const settingsOpen = atom({ plugin: 'fudge', key: 'settingsOpen' } as const, fal
 
 type $ = EngineInterface
 
-export async function openSession($: $, conversation: string, status: string): Promise<void> {
+async function openSession($: $, conversation: string, status: string): Promise<void> {
   try {
     const ran = await runFudge($, ['--focus', conversation]) // the switch goes first; marking seen and the refresh can wait
     if (ran?.exitCode === 2) await copyResume($, conversation) // it runs in the background, with no iTerm2 tab to show it
@@ -25,11 +27,19 @@ export async function openSession($: $, conversation: string, status: string): P
   }
 }
 
-export async function openClosed($: $, id: string): Promise<void> {
+// True when the conversation opened, or its resume command was copied.
+export async function openClosed($: $, id: string): Promise<boolean> {
   const ran = await runFudge($, ['--open', id])
-  if (ran?.exitCode === 0) return void $.ui.toast('Opened in a new iTerm2 tab.')
   if (ran?.exitCode === 2) return copyResume($, id) // no iTerm2 panel running to open it in
-  $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
+  $.ui.toast(ran?.exitCode === 0 ? 'Opened in a new iTerm2 tab.' : ran?.stderr.trim() || "Fudge isn't installed.")
+  return ran?.exitCode === 0
+}
+
+// Opens a listed row. A parked one is marked seen only if that worked: a failed open leaves it in Finished.
+export async function openRow($: $, session: Session): Promise<void> {
+  const conversation = session.conversation || session.id
+  if (session.status !== 'closed') return openSession($, conversation, session.status)
+  if ((await openClosed($, conversation)) && session.parked) await markSeen($, conversation)
 }
 
 export async function markSeen($: $, conversation: string): Promise<void> {
@@ -37,11 +47,21 @@ export async function markSeen($: $, conversation: string): Promise<void> {
   await refresh($, true) // every panel reads the same seen file; show it here now
 }
 
-export async function togglePin($: $, conversation: string, pinned: boolean): Promise<void> {
-  const ran = await runFudge($, ['--pin', conversation, pinned ? 'on' : 'off'])
+// Has Fudge change what it lists, then lists it again. A refusal says why.
+async function relist($: $, args: string[]): Promise<void> {
+  const ran = await runFudge($, args)
   if (ran?.exitCode !== 0) return void $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
   await refresh($, true)
-  await refreshOlder($, true) // an unpinned closed conversation goes back to Older conversations
+  await refreshOlder($, true) // a closed conversation, unpinned or no longer parked, goes back to Older conversations
+}
+
+export async function togglePin($: $, conversation: string, pinned: boolean): Promise<void> {
+  await relist($, ['--pin', conversation, pinned ? 'on' : 'off'])
+}
+
+// Takes a parked conversation off the list. Nothing is lost, so nothing asks first.
+export async function unpark($: $, conversation: string): Promise<void> {
+  await relist($, ['--unpark', conversation])
 }
 
 export async function toggleProject($: $, key: string): Promise<void> {

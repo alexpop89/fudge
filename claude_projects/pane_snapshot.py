@@ -15,14 +15,16 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .claude_registry import ClaudeRegistry, attach_command, pid_alive
+from .events import DONE, IDLE
 from .history_index import DirectTranscripts
 from .desktop import iterm_panel_running
-from .local_core import UNKNOWN_CONVERSATION, LocalCore, LocalPaths
+from .local_core import LocalCore, LocalPaths, resume_problem
 from .moves import FollowingRegistry
+from .parked import ParkedConversations, ParkStore
 from .pins import FollowingPins, PinnedConversations, PinStore
 from .projects import ProjectResolver
 from .registry_source import RegistrySessionSource
-from .resumer import ALREADY_OPEN, folder_problem
+from .resumer import ALREADY_OPEN
 from .seen_store import SeenStore
 from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
@@ -47,11 +49,37 @@ class _PinnedOnly:
 def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive,
                    reader: Callable = read_conversation_fast) -> dict:
     registry, transcripts, pins = ClaudeRegistry(paths.registry, alive), DirectTranscripts(paths.projects, reader), PinStore(paths.pins)
-    resolver = ProjectResolver()
+    resolver, seen, parked = ProjectResolver(), SeenStore(paths.seen), ParkStore(paths.parked)
     pinned = PinnedConversations(pins, _PinnedOnly(pins, transcripts), resolver)
-    details = DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry), SeenStore(paths.seen))
-    builder = ViewBuilder(details, resolver, pinned, home=paths.home)
-    return dict(builder.build(RegistrySessionSource(registry, transcripts).snapshots()), usage=UsageReader(paths.usage)())
+    closed = ParkedConversations(pinned, parked, resolver)
+    builder = ViewBuilder(DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry), seen), resolver, closed, home=paths.home)
+    snapshots = RegistrySessionSource(registry, transcripts).snapshots()
+    parked.forget_reopened(snapshots)  # the very list the rows come from: a record ends when an open row replaces it
+    view = _with_background(_with_last_look(builder.build(snapshots), seen), registry.background())
+    # can_park: an install folder older than `--park` sends none, so the pane offers no Park there
+    return dict(view, usage=UsageReader(paths.usage)(), can_park=True)
+
+
+def _with_last_look(view: dict, seen: SeenStore) -> dict:
+    """Adds `seen`, your last look, to each row that is idle, done or parked. Others go without: asking for a look
+    that was never recorded records one."""
+    for row in _rows(view):
+        if row["status"] in (IDLE, DONE) or row.get("parked"):
+            row["seen"] = seen.last_seen(row["conversation"])
+    return view
+
+
+def _with_background(view: dict, background) -> dict:
+    """Adds `background` to each row showing a conversation Claude Code runs in the background: Fudge never closes
+    one, so the pane offers no Park there."""
+    for row in _rows(view):
+        if row["conversation"] in background:
+            row["background"] = True
+    return view
+
+
+def _rows(view: dict):
+    return (row for project in view["projects"] for row in project["sessions"])
 
 
 def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive):
@@ -63,7 +91,7 @@ def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Cal
     if session_id in registry.live_session_ids():
         return "", ALREADY_OPEN
     found = DirectTranscripts(paths.projects).get(session_id) if is_session_id(session_id) else None
-    problem = folder_problem(found[0].cwd) if found else UNKNOWN_CONVERSATION
+    problem = resume_problem(found)
     return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {session_id}", "")
 
 
