@@ -55,7 +55,7 @@ def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool
     builder = ViewBuilder(DetailsLookup(StatusStore(paths.status), FollowingRegistry(registry), seen), resolver, closed, home=paths.home)
     snapshots = RegistrySessionSource(registry, transcripts).snapshots()
     parked.forget_reopened(snapshots)  # the very list the rows come from: a record ends when an open row replaces it
-    view = _with_last_look(builder.build(snapshots), seen)
+    view = _with_background(_with_last_look(builder.build(snapshots), seen), registry.background())
     # can_park: an install folder older than `--park` sends none, so the pane offers no Park there
     return dict(view, usage=UsageReader(paths.usage)(), can_park=True)
 
@@ -63,10 +63,23 @@ def build_snapshot(paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool
 def _with_last_look(view: dict, seen: SeenStore) -> dict:
     """Adds `seen`, your last look, to each row that is idle, done or parked. Others go without: asking for a look
     that was never recorded records one."""
-    for row in (row for project in view["projects"] for row in project["sessions"]):
+    for row in _rows(view):
         if row["status"] in (IDLE, DONE) or row.get("parked"):
             row["seen"] = seen.last_seen(row["conversation"])
     return view
+
+
+def _with_background(view: dict, background) -> dict:
+    """Adds `background` to each row showing a conversation Claude Code runs in the background: Fudge never closes
+    one, so the pane offers no Park there."""
+    for row in _rows(view):
+        if row["conversation"] in background:
+            row["background"] = True
+    return view
+
+
+def _rows(view: dict):
+    return (row for project in view["projects"] for row in project["sessions"])
 
 
 def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Callable[[int], bool] = pid_alive):

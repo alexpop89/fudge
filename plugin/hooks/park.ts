@@ -80,7 +80,7 @@ async function dueNow($: $, state: Snapshot): Promise<Due[]> {
 
 function dueRow(row: Session, now: number): Due | null {
   const [from, limit] = leftAlone(row)
-  if (from == null || now - from < limit || row.agents.length > 0) return null
+  if (from == null || now - from < limit || row.agents.length > 0 || row.background) return null
   const conversation = row.conversation || row.id
   return { conversation, limit, key: `${conversation}:${row.since}:${row.seen}` }
 }

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .events import CLOSED
 from .pins import _CLOSED_ORDER  # parked rows sit where the other closed rows of a project do
@@ -40,6 +41,19 @@ class ParkStore:
         for snapshot in snapshots:
             if snapshot.session_id in records and records[snapshot.session_id]["pid"] != snapshot.pid:
                 self._store.delete(snapshot.session_id)
+
+    def forget(self, conversation_id: str) -> None:
+        self._store.delete(conversation_id)
+
+
+def cli_unpark(conversation_id: str, parked: Optional[ParkStore] = None) -> int:
+    """`fudge --unpark <id>`, which the Claude Code pane runs when you press a parked row's ✕. Only Fudge's own record
+    goes: the conversation is then listed like any other closed one."""
+    if not is_session_id(conversation_id):
+        print("usage: fudge --unpark <conversation id>", file=sys.stderr)
+        return 1
+    (parked or ParkStore(DEFAULT_DIR)).forget(conversation_id)
+    return 0
 
 
 class ParkedConversations:

@@ -1,16 +1,19 @@
 import io
 import json
+import os
+import subprocess
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import unittest
 from pathlib import Path
 
 from claude_projects.local_core import LocalCore, LocalPaths
 from claude_projects.pane_snapshot import build_snapshot, print_history, resume_command, write_cache
-from claude_projects.parked import ParkStore
+from claude_projects.parked import ParkStore, cli_unpark
 from claude_projects.pins import PinStore
 from claude_projects.seen_store import SeenStore
 from claude_projects.session_details import Details
+from claude_projects.status_store import StatusStore
 from tests.support import cli_user, write_transcript
 
 LIVE = "11111111-1111-4111-8111-111111111111"
@@ -133,6 +136,39 @@ class ParkedRowsTest(BuildSnapshotTest):
         self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
         self.assertTrue(stray.exists())
 
+    def unpark(self, conversation_id):
+        return cli_unpark(conversation_id, ParkStore(self.paths.parked))
+
+    def files(self):
+        return {path: path.read_bytes() for path in Path(self.tmp.name).rglob("*") if path.is_file()}
+
+    def test_a_parked_row_taken_off_the_list_loses_its_record_and_nothing_else(self):
+        self.park(OTHER, "Unrelated", 200.0)
+        StatusStore(self.paths.status).write(OTHER, {"status": "idle"})
+        before = self.files()
+        self.assertEqual(self.unpark(OTHER), 0)
+        del before[self.paths.parked / f"{OTHER}.json"]
+        self.assertEqual(self.files(), before)
+        self.assertEqual([row["id"] for row in self.rows()], [LIVE, PINNED])
+        alive = lambda pid: pid == 4242
+        self.assertEqual([row["id"] for row in LocalCore(self.paths, alive=alive).history()["conversations"]], [OTHER])
+        self.assertTrue(resume_command(OTHER, self.paths, alive=alive)[0].endswith(f" && claude --resume {OTHER}"))
+
+    def test_a_pinned_conversation_taken_off_the_list_stays_as_a_plain_pinned_row(self):
+        self.park(PINNED, "Old checkout bug", 200.0)
+        self.unpark(PINNED)
+        row = self.rows()[1]
+        self.assertEqual((row["id"], row["status"], row["pinned"], row.get("parked")), (PINNED, "closed", True, None))
+
+    def test_unpark_refuses_what_is_no_conversation_id_and_accepts_a_record_already_gone(self):
+        self.park(OTHER, "Unrelated", 200.0)
+        before, errors = self.files(), io.StringIO()
+        with redirect_stderr(errors):
+            self.assertEqual(self.unpark(f"../seen/{OTHER}"), 1)  # as a path this would delete the last look
+        self.assertEqual(errors.getvalue(), "usage: fudge --unpark <conversation id>\n")
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.unpark(PINNED), 0)  # it has no record
+
 
 class ResumeCommandTest(BuildSnapshotTest):
     def resume(self, session_id):
@@ -186,6 +222,33 @@ class MovedConversationTest(unittest.TestCase):
         self.move()
         self.assertEqual(self.rows(4243, 4244), [(OTHER, "working", True)])
         self.assertEqual(self.rows(), [(OTHER, "closed", True)])
+
+    def test_only_the_row_showing_a_background_conversation_says_it_is_one(self):
+        self.move()
+        projects = build_snapshot(self.paths, alive=lambda pid: True)["projects"]
+        flags = {row["conversation"]: row.get("background") for project in projects for row in project["sessions"]}
+        self.assertEqual(flags, {LIVE: None, OTHER: True})
+
+
+class UnparkScriptTest(unittest.TestCase):
+    """End to end: the real `fudge` script, in a home of its own, run as the pane runs it."""
+
+    def fudge(self, home, *args):
+        script = Path(__file__).resolve().parent.parent / "fudge"
+        return subprocess.run(["/usr/bin/python3", str(script), *args], env={"HOME": home, "PATH": os.environ["PATH"]},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
+    def listed(self, home):
+        projects = json.loads(self.fudge(home, "--json").stdout)["projects"]
+        return [row["conversation"] for project in projects for row in project["sessions"]]
+
+    def test_unpark_takes_a_parked_row_off_the_list(self):
+        with tempfile.TemporaryDirectory() as home:
+            parked = ParkStore(Path(home) / ".cache" / "claude-projects" / "parked")
+            parked.mark(OTHER, Details("Unrelated", "done", home, 200.0), ENDED_PID)
+            self.assertEqual(self.listed(home), [OTHER])
+            self.assertEqual(self.fudge(home, "--unpark", OTHER).returncode, 0)
+            self.assertEqual(self.listed(home), [])
 
 
 class WriteCacheTest(unittest.TestCase):

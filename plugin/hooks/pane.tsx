@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Session } from '../types'
 
-import { markSeen, openRow, toggleProject, toggleSettings } from './actions'
+import { markSeen, openRow, toggleProject, toggleSettings, unpark } from './actions'
 import { age, clip, usageRows } from './format'
 import { older } from './older'
 import { options } from './options'
@@ -52,11 +52,16 @@ export async function pane($: $, e: any): Promise<JSX.Element> {
   const bar = (session: Session) => <Text color="claude">{session.id === inFront ? '▌' : ' '}</Text>
   // A parked row says so in a word beside its age.
   const parkedWord = (session: Session) => (session.parked ? [<Text color="subtle">parked</Text>] : [])
+  // It also carries a ✕ that takes it off the list. A row listed in two places needs a key in each.
+  const removal = (session: Session, key = `unpark:${session.id}`) => (session.parked
+    ? [<Button key={key} plain onPress={() => unpark($, session.conversation || session.id)}><Text color="subtle">✕</Text></Button>]
+    : [])
   // Park is on a row in Finished and on an idle row under its project, unless the row already shows it can't work.
-  const offersPark = (session: Session) => state.can_park && !session.parked && session.agents.length === 0
+  // F-PARK-023: Fudge never closes a conversation Claude Code runs in the background, so such a row offers none
+  const offersPark = (session: Session) => state.can_park && !session.parked && !session.background && session.agents.length === 0
   const parkButton = (session: Session) => <Button key={`park:${session.id}`} label="Park" onPress={() => parkByHand($, session.conversation || session.id)} />
-  // A name is clipped shorter by what else its row carries: "parked", or Park as the terminal draws a button.
-  const clipped = (session: Session, parks = false) => fit(session.name, session.parked ? ' parked'.length : parks ? ' [ Park ]'.length : 0)
+  // A name is clipped shorter by what else its row carries: "parked" and its ✕, or Park as the terminal draws a button.
+  const clipped = (session: Session, parks = false) => fit(session.name, session.parked ? ' parked ✕'.length : parks ? ' [ Park ]'.length : 0)
   const name = (session: Session, parks?: boolean) => (session.id === inFront ? <Text bold>{clipped(session, parks)}</Text> : clipped(session, parks))
 
   const attention = (title: string, status: string, extra: (session: Session) => JSX.Element[] = () => []) => {
@@ -73,7 +78,7 @@ export async function pane($: $, e: any): Promise<JSX.Element> {
     const pin = <Text color="subtle">{session.pinned ? '⚲ ' : '  '}</Text>
     if (session.status === 'closed') {
       return [row(session.id, press(`resume:${session.id}`, () => open(session), bar(session), pin, <Text color="subtle">○ </Text>, <Text dimColor>{clipped(session)}</Text>),
-        <Text color="subtle">{age(session.updated ?? now, now)}</Text>, ...parkedWord(session), pinToggle(session.id, session.pinned))]
+        <Text color="subtle">{age(session.updated ?? now, now)}</Text>, ...parkedWord(session), ...removal(session), pinToggle(session.id, session.pinned))]
     }
     const tone = TONE[session.status] ?? 'subtle'
     const parks = session.status === 'idle' && offersPark(session) // a finished one has it in Finished
@@ -100,6 +105,7 @@ export async function pane($: $, e: any): Promise<JSX.Element> {
     ...attention('Finished', 'done', session => [
       <Button key={`seen:${session.id}`} label="Seen" onPress={() => markSeen($, session.conversation || session.id)} />,
       ...(offersPark(session) ? [parkButton(session)] : []),
+      ...removal(session, `Finished:unpark:${session.id}`),
     ]),
     ...projects,
     ...(await older($, e, { now, fit, shown: new Set(sessions.map(({ session }) => session.conversation || session.id)) })),

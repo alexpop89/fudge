@@ -47,11 +47,21 @@ export async function markSeen($: $, conversation: string): Promise<void> {
   await refresh($, true) // every panel reads the same seen file; show it here now
 }
 
-export async function togglePin($: $, conversation: string, pinned: boolean): Promise<void> {
-  const ran = await runFudge($, ['--pin', conversation, pinned ? 'on' : 'off'])
+// Has Fudge change what it lists, then lists it again. A refusal says why.
+async function relist($: $, args: string[]): Promise<void> {
+  const ran = await runFudge($, args)
   if (ran?.exitCode !== 0) return void $.ui.toast(ran?.stderr.trim() || "Fudge isn't installed.")
   await refresh($, true)
-  await refreshOlder($, true) // an unpinned closed conversation goes back to Older conversations
+  await refreshOlder($, true) // a closed conversation, unpinned or no longer parked, goes back to Older conversations
+}
+
+export async function togglePin($: $, conversation: string, pinned: boolean): Promise<void> {
+  await relist($, ['--pin', conversation, pinned ? 'on' : 'off'])
+}
+
+// Takes a parked conversation off the list. Nothing is lost, so nothing asks first.
+export async function unpark($: $, conversation: string): Promise<void> {
+  await relist($, ['--unpark', conversation])
 }
 
 export async function toggleProject($: $, key: string): Promise<void> {

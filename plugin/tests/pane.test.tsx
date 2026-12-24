@@ -53,7 +53,7 @@ const CONFIG_ROWS = [
 ]
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; open?: Ran; resume?: Ran; copy?: Ran | Error; park?: Ran | (() => Promise<Ran>); closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
+type Record_ = { runs?: string[]; opens?: number[]; closes?: string[]; sets?: unknown[]; toasts?: string[]; own?: string; iterm?: string; files?: Record<string, string>; history?: Ran; focus?: Ran | Error; open?: Ran; resume?: Ran; copy?: Ran | Error; park?: Ran | (() => Promise<Ran>); unpark?: Ran; closeByHand?: () => void; env?: Record<string, string>; tmux?: string; wezterm?: string; json?: string }
 
 // The engine beneath the plugin: a clock that moves when the test says, and files kept in memory.
 function engine(on: any, read: string, record: Record_ = {}) {
@@ -103,7 +103,7 @@ function engine(on: any, read: string, record: Record_ = {}) {
     if (asked.includes('"--json"') && record.json) return { value: { exitCode: 0, stdout: record.json, stderr: '' } }
     // What the test says a command answers. An Error rejects the run, as a timeout or a failed start does; a
     // function answers when it chooses.
-    const answers = { '"--focus"': record.focus, '"--open"': record.open, '"--resume"': record.resume, '/pbcopy"': record.copy, '"--park"': record.park }
+    const answers = { '"--focus"': record.focus, '"--open"': record.open, '"--resume"': record.resume, '/pbcopy"': record.copy, '"--park"': record.park, '"--unpark"': record.unpark }
     const answer = Object.entries(answers).find(([flag]) => asked.includes(flag))?.[1]
     if (answer instanceof Error) throw answer
     if (typeof answer === 'function') return answer().then(value => ({ value }))
@@ -332,6 +332,8 @@ const ROWS = [
   session('bi', 'idle, tests running', 'idle', WORK),
   session('w', 'working one', 'working'),
   session('n', 'waiting one', 'waiting'),
+  { ...session('gd', 'finished in the background', 'done'), background: true },
+  { ...session('gi', 'idle in the background', 'idle'), background: true },
   parked('p', 'draft release notes', 7200, 9000),
   parked('q', 'tidy error logs', 7200, 600),
 ]
@@ -392,8 +394,8 @@ for (const [which, list, offered] of [
   })
 }
 
-test('a name is clipped shorter only on the row that carries Park, so that row stays one line', async ($, on) => {
-  engine(on, parkable(ROWS))
+test('a name is clipped shorter on a row that carries Park or reads parked, so that row stays one line', async ($, on) => {
+  engine(on, parkable([...ROWS, parked('lp', LONG, 7200, 600)]))
   await start($)
   const ui = await $.ui.mount(PANE)
   const shown = async (key: string) => (await ui.find({ type: 'Button', key }))?.text
@@ -401,6 +403,44 @@ test('a name is clipped shorter only on the row that carries Park, so that row s
   expect(await shown('Finished:open:d')).toContain('migrate the billing …')
   expect(await shown('open:i')).toContain('migrate the billing …')
   expect(await shown('open:d')).toContain('migrate the billing tables to…')
+  expect(await shown('resume:lp')).toContain('migrate the billing …') // for "parked" and its ✕
+  await ui.unmount()
+})
+
+test('a ✕ is on every parked row, in Finished and under its project, and on no other row', async ($, on) => {
+  engine(on, parkable(ROWS))
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  const crosses = await ui.findAll({ type: 'Button', text: /^✕$/ }) // the first is the header's, which closes Fudge
+  expect(crosses.map(button => button.key)).toEqual(['close', 'Finished:unpark:p', 'unpark:p', 'unpark:q'])
+  await ui.unmount()
+})
+
+test('each ✕ asks Fudge to take that conversation off the list, then lists both again', async ($, on) => {
+  const runs: string[] = [], toasts: string[] = []
+  engine(on, PARKED, { runs, toasts, json: PARKED })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'older' }) // open, so that it is read again
+  const before = runs.length
+
+  for (const key of ['Finished:unpark:p', 'unpark:p', 'unpark:q']) await ui.press({ key })
+  const listedAgain = ['"--json"', '"--history"']
+  expect(runs.slice(before).flatMap(run => run.match(/"--(unpark","\w+|json|history)"/g) ?? []))
+    .toEqual(['"--unpark","p"', ...listedAgain, '"--unpark","p"', ...listedAgain, '"--unpark","q"', ...listedAgain])
+  expect(toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('a ✕ that is refused shows the reason Fudge gives', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, PARKED, { toasts, unpark: answered(1, '', 'usage: fudge --unpark <conversation id>\n') })
+  await start($)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'unpark:q' })
+  expect(toasts).toEqual(['usage: fudge --unpark <conversation id>'])
   await ui.unmount()
 })
 
@@ -902,6 +942,8 @@ test('the safety-net check parks what was left past its limit at two checks runn
     { ...finished('nosince', 7), since: null },
     { ...idle('nolook', 120), seen: undefined },
     parked('p', 'draft release notes', 25_200, 28_800),
+    { ...finished('gd', 7), background: true }, // Claude Code runs these two itself: Fudge would refuse
+    { ...idle('gi', 120), background: true },
     finished('b', 7),
     idle('d', 120),
   ])

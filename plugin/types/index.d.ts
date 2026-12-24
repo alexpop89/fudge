@@ -10,6 +10,7 @@ export type Session = {
   updated?: number
   parked?: boolean // Fudge ended its process: a `closed` row, listed until it is opened again (not Agent.parked)
   seen?: number // your last look, in epoch seconds: on idle, done and parked rows
+  background?: boolean // Claude Code runs it in the background, with no terminal of its own: Fudge won't close it
   agents: Agent[]
 }
 
