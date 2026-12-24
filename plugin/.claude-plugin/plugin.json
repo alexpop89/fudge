@@ -16,14 +16,14 @@
     "park_after_seconds": {
       "type": "number",
       "title": "Park finished conversations after (seconds)",
-      "description": "A conversation that has been in Finished this long is parked: Fudge ends its process to free memory. It stays listed, and opening it resumes it with its history. The default, 6 hours, leaves time to pick it up again from your phone. Automatic parking needs a terminal that reports focus (in tmux: set -g focus-events on).",
+      "description": "A conversation that has been in Finished this long is parked: Fudge ends its process to free memory. It stays listed, and opening it resumes it with its history. Claude Code deletes a conversation nobody has written in for 30 days (its cleanupPeriodDays setting), and a parked one can't be opened after that. The default, 6 hours, leaves time to pick it up again from your phone. A very large number, such as 31536000 (a year), means never. Automatic parking needs a terminal that reports focus (in tmux: set -g focus-events on).",
       "default": 21600,
       "min": 60
     },
     "park_idle_after_seconds": {
       "type": "number",
       "title": "Park idle conversations after (seconds)",
-      "description": "An idle conversation, one you've already seen, is parked this long after you last looked at it. Automatic parking needs a terminal that reports focus (in tmux: set -g focus-events on).",
+      "description": "An idle conversation, one you've already seen, is parked this long after you last looked at it. A very large number, such as 31536000 (a year), means never. Automatic parking needs a terminal that reports focus (in tmux: set -g focus-events on).",
       "default": 3600,
       "min": 60
     },

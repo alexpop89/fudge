@@ -10,17 +10,17 @@ import fcntl
 import math
 import os
 import signal
-import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 from .claude_registry import ClaudeRegistry, pid_alive
 from .events import DONE, IDLE
 from .history_index import DirectTranscripts
 from .local_core import UNKNOWN_CONVERSATION, LocalPaths
 from .parked import ParkStore
+from .processes import read_process
 from .registry_source import RegistrySessionSource
 from .resumer import folder_problem
 from .seen_store import SeenStore, number
@@ -31,6 +31,7 @@ from .transcripts import is_session_id
 NOT_OPEN = "That conversation isn't open."
 OPEN_TWICE = "That conversation is open more than once."
 NOT_IDLE = "That conversation isn't idle."
+SUSPENDED = "That conversation is suspended in its terminal; bring it back with fg first."
 BACKGROUND_WORK = "That conversation has background work running."
 LOOK_UNKNOWN = "Can't tell when you last looked at that conversation."
 TOO_SOON = "It's too soon to park that conversation."
@@ -42,8 +43,6 @@ BUSY = "Another park is running."
 USAGE = "usage: fudge --park <conversation id> <seconds>"
 # Its own code because it alone is worth asking again: the lock is held for a moment, every other refusal stands.
 _BUSY_EXIT = 2
-# The words Claude Code files procStart in, whatever this Mac's time zone and language.
-_PS_ENV = {"TZ": "UTC0", "LC_ALL": "C"}
 
 
 @dataclass(frozen=True)
@@ -52,7 +51,7 @@ class Machine:
     paths: LocalPaths
     alive: Callable[[int], bool]
     kill: Callable[[int, int], None]
-    started: Callable[[int], str]
+    process: Callable[[int], Tuple[str, str]]
     clock: Callable[[], float]
 
     def registry(self) -> ClaudeRegistry:
@@ -60,15 +59,7 @@ class Machine:
 
 
 def this_mac() -> Machine:
-    return Machine(LocalPaths(), pid_alive, os.kill, process_started, time.time)
-
-
-def process_started(pid: int, run=subprocess.run) -> str:
-    """The process's start as `ps` words it, "" when it can't say."""
-    command = ["/bin/ps", "-o", "lstart=", "-p", str(pid)]
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        return run(command, env=_PS_ENV, capture_output=True, text=True, check=True).stdout.strip()
-    return ""
+    return Machine(LocalPaths(), pid_alive, os.kill, read_process, time.time)
 
 
 def park(conversation_id: str, minimum: float, machine: Machine) -> str:
@@ -104,11 +95,19 @@ class _Attempt:
         self._entry = self._registry.entry_for_pid(snapshot.pid)
 
     def end(self) -> str:
-        if not _identified(self._entry, self._snapshot, self._machine.started(self._snapshot.pid)):
-            return UNCONFIRMED
+        problem = self._process_problem()
+        if problem:
+            return problem
         lookup = DetailsLookup(StatusStore(self._machine.paths.status), self._machine.registry(), self._seen)
         details = lookup.details_for(self._snapshot)
         return self._problem(details) or self._signal(details)
+
+    def _process_problem(self) -> str:
+        """The process the entry describes, and not stopped: a SIGTERM would wait there until it is woken."""
+        state, started = self._machine.process(self._snapshot.pid)
+        if not _identified(self._entry, self._snapshot, started):
+            return UNCONFIRMED
+        return SUSPENDED if state.startswith("T") else ""
 
     def _problem(self, details: Details) -> str:
         """In this order, and the registry is read again only once everything else agrees."""

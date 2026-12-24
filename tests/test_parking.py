@@ -1,20 +1,24 @@
 """Parking a conversation, over temporary copies of Claude Code's files, with a recording kill and a fake ps.
 
-Nothing here may reach the real machine: every Machine comes from `machine()`, and `this_mac` raises."""
+Nothing here may reach the real machine: every Machine comes from `machine()`, and `this_mac` raises. The one real
+process read or stopped is a `sleep` of the test's own."""
 import contextlib
 import fcntl
 import io
 import json
+import os
 import signal
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from claude_projects import parking
 from claude_projects.local_core import UNKNOWN_CONVERSATION, LocalPaths
 from claude_projects.parked import ParkStore
+from claude_projects.processes import read_process
 from claude_projects.resumer import NO_FOLDER
 from claude_projects.seen_store import SeenStore
 from claude_projects.status_store import StatusStore
@@ -47,6 +51,7 @@ class ParkingTest(unittest.TestCase):
                                 parked=base / "parked")
         self.paths.registry.mkdir()
         self.signals, self.alive, self.starts, self.clock = [], {PID}, {PID: STARTED}, lambda: NOW
+        self.state = "S+"  # as `ps` words a process asleep in the front of its terminal
         self.entry = {"pid": PID, "sessionId": ID, "cwd": str(self.folder), "kind": "interactive", "status": "idle",
                       "statusUpdatedAt": (NOW - 2 * HOUR) * 1000, "procStart": STARTED,
                       "startedAt": (NOW - 24 * HOUR) * 1000}
@@ -93,7 +98,7 @@ class ParkingTest(unittest.TestCase):
 
     def machine(self):
         return parking.Machine(paths=self.paths, alive=lambda pid: pid in self.alive, kill=self.kill,
-                               started=lambda pid: self.starts.get(pid, ""), clock=lambda: self.clock())
+                               process=lambda pid: (self.state, self.starts.get(pid, "")), clock=lambda: self.clock())
 
     def park(self, minimum=0):
         return parking.park(ID, minimum, self.machine())
@@ -201,6 +206,23 @@ class ParkingTest(unittest.TestCase):
         self.starts[PID] = "Thu Dec  3 09:00:00 2026"
         self.assert_parked()
 
+    def test_refused_for_a_conversation_suspended_in_its_terminal(self):
+        self.state = "T+"
+        self.assert_refused(parking.SUSPENDED)
+
+    def test_a_real_process_stopped_as_ctrl_z_stops_one_is_refused(self):
+        child = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)  # cleanups run last in, first out: killed, then reaped
+        child.send_signal(signal.SIGSTOP)
+        os.waitpid(child.pid, os.WUNTRACED)  # returns once it has stopped
+        filed = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(child.pid)], env={"TZ": "UTC0", "LC_ALL": "C"},
+                               capture_output=True, text=True, check=True).stdout.strip()  # as Claude Code files it
+        self.register(dict(self.entry, pid=child.pid, procStart=filed), pid=child.pid)
+        self.alive = {child.pid}
+        outcome = parking.park(ID, 0, replace(self.machine(), process=read_process))
+        self.assertEqual((outcome, self.signals, ParkStore(self.paths.parked).all()), (parking.SUSPENDED, [], {}))
+
     def test_refused_when_the_process_has_moved_to_another_conversation_since_it_was_listed(self):
         self.list_anyway()
         self.change(sessionId=OTHER)  # a /clear while the other transcripts were being read
@@ -243,14 +265,14 @@ class ParkingTest(unittest.TestCase):
             self.assertEqual(self.cli("0"), (2, parking.BUSY))
         self.assertEqual((self.signals, ParkStore(self.paths.parked).all()), ([], {}))
 
-    def test_ps_is_asked_for_a_start_time_in_the_words_claude_code_files(self):
-        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="Wed Dec 23 00:19:47 2026    \n"))
-        self.assertEqual(parking.process_started(PID, run), "Wed Dec 23 00:19:47 2026")
+    def test_ps_is_asked_for_the_state_and_a_start_time_in_the_words_claude_code_files(self):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout="Ss   Wed Dec 23 00:19:47 2026    \n"))
+        self.assertEqual(read_process(PID, run), ("Ss", "Wed Dec 23 00:19:47 2026"))
         self.assertEqual((run.call_args.args[0], run.call_args.kwargs["env"]),
-                         (["/bin/ps", "-o", "lstart=", "-p", str(PID)], {"TZ": "UTC0", "LC_ALL": "C"}))
+                         (["/bin/ps", "-o", "stat=,lstart=", "-p", str(PID)], {"TZ": "UTC0", "LC_ALL": "C"}))
         for failure in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError()):
             with self.subTest(failure=failure):
-                self.assertEqual(parking.process_started(PID, mock.Mock(side_effect=failure)), "")
+                self.assertEqual(read_process(PID, mock.Mock(side_effect=failure)), ("", ""))
 
     def test_the_command_line_exits_1_with_the_reason_and_0_once_asked(self):
         self.assertEqual(self.cli("99999999"), (1, parking.TOO_SOON))
