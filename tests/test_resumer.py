@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 
@@ -5,18 +6,20 @@ from claude_projects.iterm_launcher import LaunchFailed
 from claude_projects.open_conversations import OpenConversations
 from claude_projects.resumer import Resumer
 from claude_projects.transcripts import Conversation
-from tests.support import FakeLauncher, FakeRegistry
+from tests.support import SID, FakeLauncher, FakeRegistry
 
-SID = "38185197-ecb0-41dd-9ec7-1703134e950f"
+OTHER_SID = "6d3b7f0e-9a41-4c2e-8f55-0b1c2d3e4f5a"
+WAIT = 5  # seconds; only a failing test ever waits this long
 
 
 class FakeIndex:
-    def __init__(self, conversation=None):
-        self.conversation, self.asked = conversation, []
+    def __init__(self, conversation=None, *others):
+        self.conversations = {found.session_id: found for found in (conversation, *others) if found}
+        self.asked = []
 
     def find(self, session_id):
         self.asked.append(session_id)
-        return (self.conversation, 1.0) if self.conversation and self.conversation.session_id == session_id else None
+        return (self.conversations[session_id], 1.0) if session_id in self.conversations else None
 
 
 class ResumerTest(unittest.IsolatedAsyncioTestCase):
@@ -27,8 +30,8 @@ class ResumerTest(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def resumer(self, conversation="default", live=(), error=None, tab_open=lambda _tab: False, jobs=None):
-        index = FakeIndex(self.conversation if conversation == "default" else conversation)
+    def resumer(self, conversation="default", live=(), error=None, tab_open=lambda _tab: False, jobs=None, others=()):
+        index = FakeIndex(self.conversation if conversation == "default" else conversation, *others)
         self.launcher = FakeLauncher(error)
         return Resumer(index, OpenConversations(FakeRegistry(live=live, jobs=jobs), tab_open), self.launcher)
 
@@ -85,6 +88,38 @@ class ResumerTest(unittest.IsolatedAsyncioTestCase):
         tabs.clear()
         self.assertEqual(await resumer.resume(SID), {"ok": True})
         self.assertEqual(len(self.launcher.opened), 2)
+
+    async def test_two_resumes_at_once_open_one_tab_and_refuse_the_second(self):
+        resumer = self.resumer(tab_open=lambda tab: tab == "T-NEW")
+        open_tab = self.launcher.open
+
+        async def slow_open(cwd, session_id):
+            await asyncio.sleep(0.05)  # a real tab takes a moment, long enough for the other call to check
+            return await open_tab(cwd, session_id)
+
+        self.launcher.open = slow_open
+        results = await asyncio.gather(resumer.resume(SID), resumer.resume(SID))
+        self.assertCountEqual(results, [{"ok": True}, {"ok": False, "error": "That conversation is already open."}])
+        self.assertEqual(self.launcher.opened, [(self.tmp.name, SID)])
+
+    async def test_an_open_that_never_finishes_does_not_hold_back_another_conversation(self):
+        resumer = self.resumer(others=(Conversation(OTHER_SID, self.tmp.name, "t", "p"),))
+        open_tab, started, release = self.launcher.open, asyncio.Event(), asyncio.Event()
+
+        async def stuck_open(cwd, session_id):
+            if session_id == SID:
+                started.set()
+                await release.wait()
+            return await open_tab(cwd, session_id)
+
+        self.launcher.open = stuck_open
+        stuck = asyncio.create_task(resumer.resume(SID))
+        await asyncio.wait_for(started.wait(), WAIT)
+        try:
+            self.assertEqual(await asyncio.wait_for(resumer.resume(OTHER_SID), WAIT), {"ok": True})
+        finally:
+            release.set()
+            await stuck
 
     async def test_a_failed_launch_does_not_block_a_retry(self):
         resumer = self.resumer(error=LaunchFailed("no window"))

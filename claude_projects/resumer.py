@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections import defaultdict
 from typing import Optional, Union
 
 from .iterm_launcher import LaunchFailed
@@ -20,14 +21,17 @@ class Resumer:
 
     def __init__(self, index, opened, launcher):
         self._index, self._opened, self._launcher = index, opened, launcher
+        self._locks = defaultdict(asyncio.Lock)
 
     async def resume(self, session_id: str) -> Optional[dict]:
         """None: no such listed conversation. Otherwise {"ok": True} or {"ok": False, "error"}."""
-        job = await asyncio.to_thread(self._opened.job_of, session_id)
-        if job:  # the background service runs it: resuming would start a second copy
-            return await self._attach(job)
-        checked = await asyncio.to_thread(self._check, session_id)
-        return await self._open(checked) if isinstance(checked, Conversation) else checked
+        # A second open of the same conversation waits, then finds the tab the first one remembered in _open.
+        async with self._locks[session_id]:
+            job = await asyncio.to_thread(self._opened.job_of, session_id)
+            if job:  # the background service runs it: resuming would start a second copy
+                return await self._attach(job)
+            checked = await asyncio.to_thread(self._check, session_id)
+            return await self._open(checked) if isinstance(checked, Conversation) else checked
 
     async def _attach(self, job: str) -> dict:
         try:
