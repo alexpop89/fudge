@@ -8,7 +8,13 @@ ask the running iTerm2 script to switch to a session's tab or open a conversatio
 `--park <id> <seconds>` ends the process of one finished, or last looked at, that long ago; it stays listed to resume.
 `--unpark <id>` takes a parked one off that list, leaving it under the older conversations.
 """
+import os
 import sys
+
+if len(sys.argv) == 1:  # the view
+    import _signal  # not `signal`: importing that takes 3 to 4 ms, during which Ctrl-C still prints a traceback
+    _signal.signal(_signal.SIGINT, lambda *_: os._exit(130))  # `main` swaps in the usual one once it can unwind
+
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
