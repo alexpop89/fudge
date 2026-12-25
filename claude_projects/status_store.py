@@ -70,6 +70,7 @@ class StatusStore:
 
 def _load(path: Path) -> Optional[dict]:
     try:
-        return json.loads(path.read_text())
+        record = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
+    return record if isinstance(record, dict) else None

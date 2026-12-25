@@ -4,10 +4,13 @@ It restarts itself onto new code once an update lands, and quitting it never wai
 """
 from __future__ import annotations
 
+import contextlib
 import curses
 import locale
 import logging
 import os
+import select
+import signal
 import sys
 import threading
 from typing import Optional, Sequence
@@ -25,6 +28,7 @@ _KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_ENTER: "enter"
          "\n": "enter", "\r": "enter", "\x1b": "escape", "\x7f": "backspace", "\b": "backspace"}
 _COLORS = {"waiting": curses.COLOR_RED, "done": curses.COLOR_GREEN, "working": curses.COLOR_YELLOW}
 _DIM = ("muted", "idle", "unknown", "closed")
+_FALLBACK_LOCALE = "C.UTF-8"  # draws every character and needs no language installed
 
 
 class Effects:
@@ -80,7 +84,18 @@ def run(window, updated: threading.Event) -> bool:
         name = _read(window, body, scroll)
         if name:
             app.key(name)
+        elif _terminal_gone():
+            os._exit(0)  # not a return: curses fails putting back a gone terminal, and Python's exit then waits for git
     return app.running  # F-BRAC-004: a quit in the same poll as the update wins
+
+
+def _terminal_gone() -> bool:
+    """Whether the terminal was closed or taken away: curses then fails at once instead of after the poll."""
+    terminal, poller = sys.stdout.fileno(), select.poll()
+    poller.register(terminal, select.POLLIN)
+    # macOS answers POLLNVAL for a live /dev/tty too, so it counts only once the terminal is no terminal any more
+    lost = select.POLLHUP | select.POLLERR | (0 if os.isatty(terminal) else select.POLLNVAL)
+    return any(event & lost for _, event in poller.poll(0))
 
 
 def _read(window, body: Sequence[Line], scroll: int) -> str:
@@ -105,13 +120,25 @@ def _mouse(body: Sequence[Line], scroll: int) -> str:
     return f"{'double' if state & curses.BUTTON1_DOUBLE_CLICKED else 'click'}:{target}" if target else ""
 
 
+def _set_locale() -> None:
+    """So curses draws ●, ↳ and █ as themselves, also where the terminal's language isn't installed."""
+    for category, name in ((locale.LC_ALL, ""), (locale.LC_CTYPE, _FALLBACK_LOCALE)):
+        with contextlib.suppress(locale.Error):  # not installed here
+            locale.setlocale(category, name)
+            return
+
+
 def main() -> None:
-    locale.setlocale(locale.LC_ALL, "")  # so curses draws ●, ↳ and █ as themselves
+    _set_locale()
     os.environ.setdefault("ESCDELAY", "25")  # Esc closes the search right away, not after a second
     logging.getLogger().addHandler(logging.NullHandler())  # with no handler, a failed check prints over the screen
     try:
+        signal.signal(signal.SIGINT, signal.default_int_handler)  # the `fudge` script's handler only covers its start
         if curses.wrapper(run, watch_for_updates()):
             os.execv(sys.executable, [sys.executable, *sys.argv])  # same pane, same pid, new code
     except KeyboardInterrupt:
+        with contextlib.suppress(curses.error):  # curses may not have started
+            if not curses.isendwin():  # wrapper ended it on a plain Ctrl-C; ending twice repeats the closing sequence
+                curses.endwin()  # Ctrl-C while it opens the screen would leave the shell without echo
         os._exit(130)  # F-BRAC-011: no traceback, no wait on git. F-BRAC-CR-004: Ctrl-C's usual status, 128 + SIGINT
     os._exit(0)  # F-BRAC-003: shutting Python down would wait for a git call the update check still has running

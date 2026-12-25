@@ -1,6 +1,7 @@
 """Adds or removes the status hook in Claude Code settings and the iTerm2 AutoLaunch shim."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -8,7 +9,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable, List, Sequence
+from typing import Callable, Iterator, List, Sequence
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest",
           "Notification", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop")
@@ -62,17 +63,30 @@ def _without(group: dict, command: str) -> dict:
 
 def update_settings(path: Path, change: Callable[[dict, str], dict], command: str = HOOK_COMMAND) -> None:
     settings = json.loads(path.read_text()) if path.exists() else {}
-    if path.exists():
-        shutil.copy2(path, path.with_name(f"{path.name}.bak-claude-projects-{int(time.time())}"))
-    _atomic_write(path, json.dumps(change(settings, command), indent=2, ensure_ascii=False) + "\n")
+    text = json.dumps(change(settings, command), indent=2, ensure_ascii=False) + "\n"  # an odd shape fails here
+    with _removed_on_failure(path.with_name(f"{path.name}.bak-claude-projects-{int(time.time())}")) as backup:
+        if path.exists() and not backup.exists():
+            shutil.copy2(path, backup)
+        _atomic_write(path.resolve(), text)  # resolved: a linked settings file stays a link
 
 
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-    os.replace(tmp_path, path)
+    with _removed_on_failure(Path(tmp_path)) as new:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+        os.replace(new, path)
+
+
+@contextlib.contextmanager
+def _removed_on_failure(file: Path) -> Iterator[Path]:
+    """Hands out a file to make, and removes it when the work fails: a write that keeps failing leaves no pile."""
+    try:
+        yield file
+    except BaseException:  # Ctrl-C during an install too
+        file.unlink(missing_ok=True)
+        raise
 
 
 def main(argv: Sequence[str]) -> None:

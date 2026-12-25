@@ -82,7 +82,7 @@ class ParkedConversations:
 
 
 def _well_formed(record) -> bool:
-    if not isinstance(record, dict) or not all(isinstance(record.get(key), str) for key in ("name", "project_dir")):
+    if not all(isinstance(record.get(key), str) for key in ("name", "project_dir")):
         return False
     since, pid = number(record.get("since")), record.get("pid")
     if not isinstance(pid, int) or isinstance(pid, bool):

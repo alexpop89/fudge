@@ -124,7 +124,7 @@ class ParkedRowsTest(SnapshotHome):
         good = dict(bare, pid=ENDED_PID)
         malformed = [{"name": "Unrelated", "project_dir": "/p", "pid": ENDED_PID}, dict(good, since="200"),
                      dict(good, since=True), dict(good, since=float("inf")), dict(good, name=5),
-                     dict(good, project_dir=None), [good], bare, dict(good, pid="999"), dict(good, pid=True)]
+                     dict(good, project_dir=None), bare, dict(good, pid="999"), dict(good, pid=True)]
         record = self.paths.parked / f"{OTHER}.json"
         self.paths.parked.mkdir()
         for saved in malformed:

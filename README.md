@@ -199,11 +199,13 @@ Fudge can keep itself up to date. Turn it on by creating an empty `.auto-update`
 touch ~/.config/fudge/.auto-update
 ```
 
-Every two minutes the iTerm2 script and any open `fudge` view then check GitHub, and when there's something new the folder is fast-forwarded and each of them restarts onto the new code: the iTerm2 script starts again by itself, and a `fudge` view comes back in the same pane. It never touches a folder that has uncommitted edits or commits you haven't pushed. It's off until you turn it on, because it runs whatever gets pushed to this repository.
+Fudge then checks GitHub every two minutes while the Claude Code pane, a `fudge` view or the iTerm2 script runs, with one check for all of them however many are open. When there's something new the folder is fast-forwarded: the pane's list comes from the new code the next time it refreshes, and within two minutes the iTerm2 script starts again by itself and a `fudge` view comes back in the same pane. It never touches a folder that has uncommitted edits or commits you haven't pushed. It's off until you turn it on, because it runs whatever gets pushed to this repository.
 
-Without it, update with `git pull` in the install folder. The iTerm2 script and an open `fudge` view notice the new code and restart within two minutes.
+Without it, update with `git pull` in the install folder. The pane's list comes from the new code straight away, and the iTerm2 script and an open `fudge` view notice it and restart within two minutes.
 
-Only those two check. The Claude Code pane and the status hook use whatever code the folder holds, so while neither the iTerm2 script nor a `fudge` view is running, nothing updates the folder. If an open `fudge` view never restarts after an update, it started on a Fudge too old to check: quit it and run it again once.
+While none of the three runs, nothing updates the folder. An install used only through the pane needs one `git pull` by hand to get the first version that updates itself. If an open `fudge` view never restarts after an update, it started on a Fudge too old to check: quit it and run it again once.
+
+A new version may need Fudge's hook on more of Claude Code's events. So, with or without `.auto-update`, Fudge adds it in `~/.claude/settings.json` (keeping a backup) to any of them that lacks it, even one you took it off yourself, as long as at least one still has it. `install.py --uninstall` takes it off all of them, and after that Fudge adds nothing. If that file was replaced or reset, run `/usr/bin/python3 install.py` in the install folder again.
 
 The pane inside Claude Code is a plugin, and Claude Code updates it, not Fudge. If you installed it from GitHub as above, turn on auto-update for the fudge marketplace once, in `/plugin` under **Marketplaces**, and Claude Code fetches its new versions by itself. Claude Code loads the pane when a conversation starts: after an update, a conversation that's already open keeps the pane it started with until you start a new conversation or type `/reload-plugins` in it. What the pane lists is current straight away, because it asks the updated Fudge each time. Claude Code documents no way for Fudge to reload the pane for you.
 
