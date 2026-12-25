@@ -5,12 +5,16 @@ someone is working in is never touched. Restarting onto the new code is the call
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Tuple
 
-_TIMEOUT = 60
+_TIMEOUT = 60  # seconds for one git call; past it git is killed, but not the helper processes it started
+# So over http git ends a silent fetch by itself first, helpers and all: under 1 byte a second (nothing arrives, so a
+# slow download is never cut) for 30 s, half of _TIMEOUT, which leaves as long again for what came before the silence.
+_STALL_LIMIT = ("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30")
 
 
 class Git:
@@ -20,12 +24,17 @@ class Git:
         self._folder, self._git = Path(folder), shutil.which("git") or "/usr/bin/git"
 
     def __call__(self, *args: str) -> Tuple[int, str]:
+        # F-UPDT-001: the folder's own repository, by name; GIT_DIR or GIT_WORK_TREE would point git at another one
+        command = [self._git, "-C", str(self._folder), "--git-dir=.git", "--work-tree=.", *_STALL_LIMIT, *args]
         try:
-            # F-BRAC-001: no terminal signal or prompt reaches git; a merge cut short would block every later pull
-            # F-BRAC-013 shortcut: _TIMEOUT only holds while this process waits, so a fetch left hung when the view
-            # quits runs on until the network answers; give git its own limit if such fetches are seen to linger
-            done = subprocess.run([self._git, "-C", str(self._folder), *args], capture_output=True, text=True,
-                                  timeout=_TIMEOUT, check=False, start_new_session=True, stdin=subprocess.DEVNULL)
+            # F-BRAC-001: no terminal signal or prompt reaches git, and no sign-in dialog either; a merge cut short
+            # would block every later pull
+            # F-BRAC-013 shortcut: _STALL_LIMIT covers neither an ssh address nor the connecting itself. There an
+            # https helper left behind ends by itself within minutes, an ssh one runs on until the network answers;
+            # limit those if seen to linger
+            done = subprocess.run(command, capture_output=True, text=True, timeout=_TIMEOUT, check=False,
+                                  start_new_session=True, stdin=subprocess.DEVNULL,
+                                  env={**os.environ, "GIT_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never"})
         except (OSError, subprocess.SubprocessError):
             return 1, ""
         return done.returncode, done.stdout.strip()

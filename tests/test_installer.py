@@ -1,7 +1,10 @@
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_projects.installer import (EVENTS, HOOK_COMMAND, INSTALL_DIR, SHIM, add_hooks, missing_events, remove_hooks,
                                        update_settings)
@@ -62,7 +65,9 @@ class UpdateSettingsTest(unittest.TestCase):
     def test_backs_up_then_writes_valid_json(self):
         original = json.dumps(iterm_settings())
         self.path.write_text(original)
-        update_settings(self.path, add_hooks, OURS)
+        with mock.patch.object(time, "time", return_value=1.0):  # a second change in the same second: same backup name
+            update_settings(self.path, add_hooks, OURS)
+            update_settings(self.path, add_hooks, OURS)
         backups = list(Path(self.tmp.name).glob("settings.json.bak-claude-projects-*"))
         self.assertEqual([backup.read_text() for backup in backups], [original])
         self.assertEqual(commands(json.loads(self.path.read_text()), "Stop"), [ITERM, OURS])
@@ -70,6 +75,22 @@ class UpdateSettingsTest(unittest.TestCase):
     def test_creates_missing_file_without_backup(self):
         update_settings(self.path, add_hooks, OURS)
         self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), ["settings.json"])
+
+    def test_a_linked_settings_file_stays_a_link(self):
+        real = Path(self.tmp.name) / "dotfiles.json"
+        real.write_text(json.dumps(iterm_settings()))
+        self.path.symlink_to(real)
+        update_settings(self.path, add_hooks, OURS)
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(commands(json.loads(real.read_text()), "Stop"), [ITERM, OURS])
+
+    def test_a_write_that_fails_leaves_the_file_as_it_was_and_nothing_beside_it(self):
+        original = json.dumps(iterm_settings())
+        self.path.write_text(original)
+        with mock.patch.object(os, "replace", side_effect=OSError("busy")), self.assertRaises(OSError):
+            update_settings(self.path, add_hooks, OURS)
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), ["settings.json"])
+        self.assertEqual(self.path.read_text(), original)
 
 
 class InstallTargetsTest(unittest.TestCase):

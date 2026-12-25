@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """Fudge in any terminal: run it in a pane next to your Claude Code sessions. Press q to quit.
 
-`fudge --json` prints the sessions as JSON (and refreshes the cache the Claude Code pane reads) instead, and
+`fudge --json` prints the sessions as JSON (and refreshes the cache the Claude Code pane reads) instead, starting
+an update check when one is due, and
 `fudge --history` prints the older conversations the same way, and `fudge --resume <id>` prints the command that resumes a closed conversation. `--focus <id>` and `--open <id>`
 ask the running iTerm2 script to switch to a session's tab or open a conversation in a new tab,
 `--pin <id> on|off` pins or unpins a conversation, and `--seen <id>` marks one as seen.
@@ -15,12 +16,17 @@ if len(sys.argv) == 1:  # the view
     import _signal  # not `signal`: importing that takes 3 to 4 ms, during which Ctrl-C still prints a traceback
     _signal.signal(_signal.SIGINT, lambda *_: os._exit(130))  # `main` swaps in the usual one once it can unwind
 
+import contextlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 if __name__ == "__main__":
     if "--json" in sys.argv[1:]:
+        # This comes before the list is imported, because an update that breaks the list must still let its fix in.
+        with contextlib.suppress(Exception):
+            from claude_projects.self_update import check_from_pane
+            check_from_pane()
         from claude_projects.pane_snapshot import print_snapshot
         print_snapshot()
     elif sys.argv[1:] == ["--history"]:

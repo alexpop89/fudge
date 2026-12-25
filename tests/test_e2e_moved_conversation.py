@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from claude_projects.installer import EVENTS
+from claude_projects.installer import EVENTS, HOOK_COMMAND
 from claude_projects.panel_address import PanelAddress
 from claude_projects.status_store import StatusStore
 from tests.support import cli_user, end_notice, folder_name, http_request, write_transcript
@@ -184,6 +184,8 @@ class MovedConversationEndToEndTest(unittest.TestCase):
 
     def test_the_iterm_script_treats_the_tab_it_was_moved_from_as_the_conversation_that_went_on(self):
         self.move_a_pinned_conversation()
+        ours = {"hooks": [{"type": "command", "command": HOOK_COMMAND}]}  # installed, before the other events existed
+        (self.home / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [ours]}}))
         self.start_script()
         [row] = self.rows(self.state())
         self.assertEqual((row["id"], row["conversation"], row["status"], row["pinned"]), ("GUID", NEW, "working", True))

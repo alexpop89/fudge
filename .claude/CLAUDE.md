@@ -29,7 +29,7 @@ Workflow rules for anyone working in this codebase:
 - **Feature specs:** none kept in the repo; requirements come from the developer in chat.
 - **Canonical scripts** (use these, never start things manually): `python3 -m unittest`, `claude plugin test plugin`, `./fudge` (the panel in a terminal pane), `/usr/bin/python3 install.py` (adds the status hook and the iTerm2 launcher).
 - **Tech stack:** Python 3, standard library only (`claude_projects/app.py` is the only module that imports `iterm2`); the Claude Code plugin pane is TypeScript under `plugin/`.
-- **Releases:** a push to `master` is a release. Every install with an `.auto-update` file pulls it within two minutes and restarts onto it, while its iTerm2 script or a `fudge` view runs.
+- **Releases:** a push to `master` is a release. Every install with an `.auto-update` file pulls it within a few minutes while a Claude Code pane, a `fudge` view or the iTerm2 script runs, and the view and the script restart onto it. With or without that file, all three also add Fudge's hook to every event that lacks it, as long as one has it; when none does, only `install.py` adds it.
 
 ### Layer-3 declarations
 

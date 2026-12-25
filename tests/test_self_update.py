@@ -1,12 +1,17 @@
 import asyncio
+import contextlib
+import fcntl
 import json
+import os
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from claude_projects import self_update
-from claude_projects.installer import EVENTS
+from claude_projects.installer import EVENTS, INSTALL_DIR
 
 OURS = "/usr/bin/python3 /x/record_status.py"
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,8 +68,55 @@ class CheckOnceTest(unittest.IsolatedAsyncioTestCase):
         await self.check(git)
         self.assertNotIn(("fetch", "--quiet"), git.calls)
         self.marker.touch()
+        os.utime(self.marker, (0, 0))  # a fresh file says a check just began
         await self.check(git)
         self.assertIn(("fetch", "--quiet"), git.calls)
+        git.calls.clear()
+        await self.check(git)
+        self.assertNotIn(("fetch", "--quiet"), git.calls)
+
+
+class ClaimTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.marker = Path(self.tmp.name) / ".auto-update"
+        self.marker.touch()
+        patched = mock.patch.object(self_update, "AUTO_UPDATE", self.marker)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_one_check_per_interval(self):
+        ahead = time.time() + self_update.UPDATE_SECONDS
+        for name, began in (("long ago", 0), ("ahead of now: the clock moved back", ahead)):
+            with self.subTest(name):
+                os.utime(self.marker, (began, began))
+                self.assertEqual([self_update.claim_check(), self_update.claim_check()], [True, False])
+
+    def test_leaves_the_check_to_a_process_claiming_it_right_now(self):
+        os.utime(self.marker, (0, 0))
+        with open(self.marker) as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            self.assertFalse(self_update.claim_check())
+        self.assertEqual(self.marker.stat().st_mtime, 0)
+
+
+class PaneCheckTest(unittest.TestCase):
+    def check_from_pane(self, claimed):
+        hooks = mock.Mock(side_effect=ValueError)  # settings Fudge can't use: the check has already started by then
+        with mock.patch.multiple(self_update, claim_check=lambda: claimed, ensure_hooks=hooks), \
+                mock.patch.object(subprocess, "Popen") as popen, self.assertRaises(ValueError):
+            self_update.check_from_pane()
+        return popen
+
+    def test_a_claimed_check_runs_where_no_closed_terminal_ends_it_and_is_never_waited_for(self):
+        popen = self.check_from_pane(claimed=True)
+        nowhere = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+        self.assertEqual(popen.call_args.kwargs, dict(nowhere, start_new_session=True, cwd=INSTALL_DIR))
+        self.assertEqual(popen.return_value.method_calls, [])
+
+    def test_a_check_someone_else_has_starts_nothing(self):
+        self.check_from_pane(claimed=False).assert_not_called()
 
 
 class FollowTest(unittest.TestCase):
@@ -74,10 +126,14 @@ class FollowTest(unittest.TestCase):
         # Only the two checks' waits are instant. The watcher outlives the test asleep in its third, real wait, so no
         # git call is in flight when the run exits.
         instant, sleep = iter((0, 0)), asyncio.sleep
-        with mock.patch.multiple(self_update, AUTO_UPDATE=ROOT / "no-such-file", Git=lambda folder: git), \
+        hooks = mock.Mock(side_effect=ValueError)  # settings Fudge can't read: never the end of the checks
+        with mock.patch.multiple(self_update, AUTO_UPDATE=ROOT / "no-such-file", Git=lambda folder: git,
+                                 ensure_hooks=hooks), \
                 mock.patch.object(asyncio, "sleep", lambda seconds: sleep(next(instant, seconds))), \
-                self.assertLogs(level="ERROR"):
+                self.assertLogs(level="ERROR") as logged:
             self.assertTrue(self_update.watch_for_updates().wait(2))
+        hooks.assert_called_once_with()
+        self.assertEqual([record.getMessage() for record in logged.records], ["Fudge could not check for updates"])
 
 
 class KeepCurrentTest(unittest.IsolatedAsyncioTestCase):
@@ -123,6 +179,21 @@ class EnsureHooksTest(unittest.TestCase):
         self.settings.write_text(json.dumps(complete))
         self_update.ensure_hooks(self.settings, OURS)
         self.assertEqual(self.backups(), [])
+
+    def test_never_installs_and_never_writes_over_settings_it_cannot_use(self):
+        ours = [{"hooks": [{"type": "command", "command": OURS}]}]
+        half, odd = ({"hooks": dict({"Stop": ours}, **more)} for more in ({}, {"SessionEnd": {}}))
+        for name, text, writable in (("no hook of ours", '{"theme": "dark"}', True), ("unparsable", "{", True),
+                                     ("not an object", "[]", True), ("oddly shaped", json.dumps(odd), True),
+                                     ("read-only", json.dumps(half), False)):
+            with self.subTest(name), mock.patch.object(os, "access", return_value=writable):
+                self.settings.write_text(text)
+                with contextlib.suppress(Exception):
+                    self_update.ensure_hooks(self.settings, OURS)
+                self.assertEqual((self.settings.read_text(), self.backups()), (text, []))
+        self.settings.unlink()
+        self_update.ensure_hooks(self.settings, OURS)
+        self.assertFalse(self.settings.exists())
 
 
 if __name__ == "__main__":
