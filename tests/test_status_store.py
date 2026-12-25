@@ -34,8 +34,10 @@ class StatusStoreTest(unittest.TestCase):
 
     def test_read_corrupt_record_is_none(self):
         self.dir.mkdir(parents=True)
-        (self.dir / f"{GUID}.json").write_text("{not json")
-        self.assertIsNone(self.store.read(GUID))
+        for text in ("{not json", "[1, 2]"):
+            with self.subTest(text=text):
+                (self.dir / f"{GUID}.json").write_text(text)
+                self.assertIsNone(self.store.read(GUID))
 
     def test_delete_removes_and_tolerates_missing(self):
         self.store.write(GUID, {"status": "idle"})
