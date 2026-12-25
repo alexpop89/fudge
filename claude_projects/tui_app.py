@@ -28,6 +28,7 @@ _KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_ENTER: "enter"
          "\n": "enter", "\r": "enter", "\x1b": "escape", "\x7f": "backspace", "\b": "backspace"}
 _COLORS = {"waiting": curses.COLOR_RED, "done": curses.COLOR_GREEN, "working": curses.COLOR_YELLOW}
 _DIM = ("muted", "idle", "unknown", "closed")
+_FALLBACK_LOCALE = "C.UTF-8"  # draws every character and needs no language installed
 
 
 class Effects:
@@ -119,8 +120,16 @@ def _mouse(body: Sequence[Line], scroll: int) -> str:
     return f"{'double' if state & curses.BUTTON1_DOUBLE_CLICKED else 'click'}:{target}" if target else ""
 
 
+def _set_locale() -> None:
+    """So curses draws ●, ↳ and █ as themselves, also where the terminal's language isn't installed."""
+    for category, name in ((locale.LC_ALL, ""), (locale.LC_CTYPE, _FALLBACK_LOCALE)):
+        with contextlib.suppress(locale.Error):  # not installed here
+            locale.setlocale(category, name)
+            return
+
+
 def main() -> None:
-    locale.setlocale(locale.LC_ALL, "")  # so curses draws ●, ↳ and █ as themselves
+    _set_locale()
     os.environ.setdefault("ESCDELAY", "25")  # Esc closes the search right away, not after a second
     logging.getLogger().addHandler(logging.NullHandler())  # with no handler, a failed check prints over the screen
     try:

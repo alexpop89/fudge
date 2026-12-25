@@ -103,6 +103,11 @@ class MainTest(unittest.TestCase):
             execv, _ = self.view(landed=True, pressed="q")
             execv.assert_not_called()
 
+    def test_the_view_starts_even_without_the_fallback_language(self):
+        with mock.patch.object(locale, "setlocale", side_effect=locale.Error) as asked:
+            tui_app._set_locale()
+        self.assertEqual(asked.call_args_list, [mock.call(locale.LC_ALL, ""), mock.call(locale.LC_CTYPE, "C.UTF-8")])
+
 
 class TerminalTest(unittest.TestCase):
     """The real view in a pseudo-terminal of its own, its state and its git all inside a temporary folder."""
@@ -112,14 +117,14 @@ class TerminalTest(unittest.TestCase):
         self.folder = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)  # registered first, so it runs after the cleanups that read this folder
 
-    def start(self, script, git):
+    def start(self, script, git, **env):
         """Runs `script` in a new terminal, with the shell line `git` as the only git it finds."""
         fake = self.folder / "git"
         fake.write_text(f"#!/bin/sh\n{git}\n")
         fake.chmod(0o755)
         env = {"HOME": self.tmp.name, "CLAUDE_PROJECTS_STATUS_DIR": str(self.folder / "status"), "TERM": "xterm-256color",
                "PATH": f"{self.folder}:/usr/bin:/bin", "LANG": "en_US.UTF-8", "LINES": "24", "COLUMNS": "80",
-               "PYTHONPATH": str(self.folder)}
+               "PYTHONPATH": str(self.folder), **env}
         self.screen, slave = os.openpty()
         self.view = subprocess.Popen([sys.executable, str(script)], env=env, stdin=slave, stdout=slave, stderr=slave,
                                      start_new_session=True)
@@ -179,6 +184,12 @@ class TerminalTest(unittest.TestCase):
         head.write_text("def")
         self.wait_for(lambda: self.output.count(b"search") == 2)  # drawn again, by the new start
         self.assertEqual(starts.read_text().split(), [str(self.view.pid)] * 2)
+        self.assert_quits(lambda: os.write(self.screen, b"q"))
+
+    def test_a_terminal_language_that_is_not_installed_still_starts_the_view(self):
+        self.start(ROOT / "fudge", "exit 1", LC_ALL="xx_XX.UTF-8")
+        self.wait_for(lambda: b"search" in self.output)
+        self.assertIn("⏎".encode(), self.output)  # and draws its symbols as themselves
         self.assert_quits(lambda: os.write(self.screen, b"q"))
 
     def test_a_closed_terminal_ends_the_view(self):
