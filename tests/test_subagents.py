@@ -2,12 +2,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from claude_projects.status_store import StatusStore
-from claude_projects.subagents import forget_finished, own_shells, running_agents, track
-from claude_projects.transcripts import ended_tasks
-from tests.support import SID, end_notice, write_transcript
+from claude_projects.subagents import own_shells, running_agents, track
 
 
 def start(agent_id, agent_type="Explore"):
@@ -59,6 +56,11 @@ class TrackTest(unittest.TestCase):
         record = self.agents.read("a1")
         self.assertEqual(record["type"], "Plan")
         self.assertGreaterEqual(record["started"], before)
+
+    def test_a_new_agent_records_the_transcript_it_started_in_and_waking_keeps_the_record_as_it_is(self):
+        track(dict(start("a1"), transcript_path="/t/old.jsonl"), self.agents)
+        track(dict(start("a1"), transcript_path="/t/new.jsonl"), self.agents)
+        self.assertEqual(self.agents.read("a1")["transcript"], "/t/old.jsonl")
 
     def test_stop_forgets_the_agent(self):
         track(start("a1"), self.agents)
@@ -186,49 +188,6 @@ class TrackTest(unittest.TestCase):
         track(start("a1"), self.agents)
         track({"hook_event_name": "PreToolUse", "agent_id": "a1"}, self.agents)
         self.assertEqual(self.ids(), ["a1"])
-
-
-class ForgetFinishedTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
-        self.agents = StatusStore(self.dir / "agents")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def record(self, name, kind="shell", store=None, **fields):
-        (store or self.agents).write(name, dict({"type": kind, "started": 1.0}, **fields))
-
-    def test_forgets_the_shells_whose_end_the_transcript_records_and_nothing_else(self):
-        # a shell row ends on the transcript's own end notice, whatever else the session still runs
-        transcript = str(write_transcript(self.dir, SID, [end_notice("b1"), end_notice("a1")]))
-        for name, kind in (("b1", "shell"), ("b2", "shell"), ("a1", "Explore")):
-            self.record(name, kind, transcript=transcript)
-        forget_finished(self.agents)
-        self.assertEqual(sorted(self.agents.records()), ["a1", "b2"])
-
-    def test_a_shell_whose_transcript_cannot_be_read_is_kept(self):
-        for fields in ({}, {"transcript": str(self.dir / "gone.jsonl")}, {"transcript": ""}, {"transcript": 5}, {"transcript": None}):
-            with self.subTest(fields=fields):
-                self.record("b1", **fields)
-                forget_finished(self.agents)
-                self.assertEqual(list(self.agents.records()), ["b1"])
-
-    def test_prunes_every_folder_it_is_given_and_reads_each_transcript_once(self):
-        transcript = str(write_transcript(self.dir, SID, [end_notice("b1")]))
-        others = StatusStore(self.dir / "others")
-        for store in (self.agents, others):
-            self.record("b1", store=store, transcript=transcript)
-        with mock.patch("claude_projects.subagents.ended_tasks", wraps=ended_tasks) as read:
-            forget_finished(self.agents, others)
-        self.assertEqual((read.call_count, self.agents.records(), others.records()), (1, {}, {}))
-
-    def test_reads_no_transcript_when_no_shell_is_recorded(self):
-        self.record("a1", "Explore", transcript="/t/c.jsonl")
-        with mock.patch("claude_projects.subagents.ended_tasks") as read:
-            forget_finished(self.agents, StatusStore(self.dir / "empty"))
-        read.assert_not_called()
 
 
 class RunningAgentsTest(unittest.TestCase):

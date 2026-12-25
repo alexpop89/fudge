@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from claude_projects.builds import running_builds
+from claude_projects.clears import ENTRY_KEY
 from claude_projects.hook import handle, iterm_session_guid
 from claude_projects.status_store import DIR_ENV, StatusStore
 from tests.support import end_notice, write_transcript
@@ -121,7 +122,7 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(env_file.read_text().splitlines(), ["export KEPT=1", f"export FUDGE_LAUNCHED_BY={CLAUDE_ID}"])
         self.assertEqual(self.store.read(CLAUDE_ID)["status"], "idle")
 
-    def test_a_clear_keeps_the_running_shells_under_the_conversations_new_id(self):
+    def test_a_clear_keeps_the_running_shells_and_agents_under_the_conversations_new_id(self):
         env = {"CLAUDE_PID": "4242"}  # no iTerm2 id: any terminal
         old = str(write_transcript(Path(self.tmp.name) / "projects", CLAUDE_ID, [end_notice("b2")]))
         new = str(Path(old).with_name(f"{NEW_ID}.jsonl"))
@@ -131,12 +132,14 @@ class HandleTest(unittest.TestCase):
             bash = {"tool_name": "Bash", "tool_response": {"backgroundTaskId": task_id}}
             handle(dict(first, hook_event_name="PostToolUse", **bash), env, self.store)
         handle(dict(first, hook_event_name="SubagentStart", agent_id="a1", agent_type="Explore"), env, self.store)
-        started = self.store.child(CLAUDE_ID).read("b1")["started"]
+        started = {task_id: self.store.child(CLAUDE_ID).read(task_id)["started"] for task_id in ("a1", "b1")}
         handle(dict(first, hook_event_name="SessionEnd", reason="clear"), env, self.store)
-        handle({"hook_event_name": "SessionStart", "source": "clear", "session_id": NEW_ID, "transcript_path": new}, env, self.store)
+        again = {"hook_event_name": "SessionStart", "source": "clear", "session_id": NEW_ID, "transcript_path": new}
+        handle(dict(again, **{ENTRY_KEY: {"sessionId": NEW_ID, "status": "busy"}}), env, self.store)
         carried = self.store.child(NEW_ID).records()
-        self.assertEqual(list(carried), ["b1"])  # b2 had ended, and agents are not carried
-        self.assertEqual((carried["b1"]["transcript"], carried["b1"]["started"]), (new, started))
+        self.assertEqual(list(carried), ["a1", "b1"])  # b2 had ended
+        self.assertEqual({task_id: (record["transcript"], record["started"]) for task_id, record in carried.items()},
+                         {task_id: (new, started[task_id]) for task_id in ("a1", "b1")})
         self.assertEqual(self.store.child(CLAUDE_ID).records(), {})
         self.assertEqual(list((Path(self.tmp.name) / "cleared").glob("*")), [])
 
@@ -246,6 +249,39 @@ class HookScriptIntegrationTest(unittest.TestCase):
                                                       FUDGE_LAUNCHED_BY=CLAUDE_ID)
         self.assertIsNotNone(store.child("builds").child(CLAUDE_ID).read(BUILD_ID))
         self.assertEqual((store.read(BUILD_ID), self.status()), (None, None))
+
+    def register_process(self, home, entry):
+        """Claude's registry file for the process 4242 under `home`: `entry`, or no file when it is None."""
+        registered = home / ".claude" / "sessions" / "4242.json"
+        registered.parent.mkdir(parents=True, exist_ok=True)
+        registered.unlink(missing_ok=True)
+        if entry is not None:
+            registered.write_text(json.dumps(entry))
+
+    def clear_with_an_agent_running(self, directory, entry, **stdin):
+        """The agent's /clear as Claude Code runs the hook script for it, the process's own registry entry being `entry`
+        (none when it is None) and `stdin` fields the SessionStart payload carries besides Claude's own. Returns what
+        is filed under the new id."""
+        home = Path(self.tmp.name) / "home"
+        self.register_process(home, entry)
+        env = dict(self.env, HOME=str(home), CLAUDE_PID="4242", **{DIR_ENV: str(directory)})
+        steps = [{"hook_event_name": "SessionStart", "session_id": CLAUDE_ID, "source": "startup"},
+                 {"hook_event_name": "SubagentStart", "session_id": CLAUDE_ID, "agent_id": "a1", "agent_type": "Explore"},
+                 {"hook_event_name": "SessionEnd", "session_id": CLAUDE_ID, "reason": "clear"},
+                 dict({"hook_event_name": "SessionStart", "session_id": NEW_ID, "source": "clear"}, **stdin)]
+        for payload in steps:
+            result = self.run_hook(json.dumps(payload), env)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        return list(StatusStore(directory).child(NEW_ID).records())
+
+    def test_the_registry_alone_says_whether_a_cleared_agent_still_runs(self):
+        busy, idle = {"sessionId": NEW_ID, "status": "busy"}, {"sessionId": NEW_ID, "status": "idle"}
+        cases = {"the registry says busy": (busy, {}, ["a1"]),
+                 "the registry says idle and stdin says busy": (idle, {ENTRY_KEY: busy}, []),
+                 "no registry entry and stdin says busy": (None, {ENTRY_KEY: busy}, [])}
+        for case, (entry, stdin, carried) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(self.clear_with_an_agent_running(Path(self.tmp.name) / case, entry, **stdin), carried)
 
     def test_a_session_start_whose_env_file_cannot_be_written_still_records_the_session(self):
         missing = Path(self.tmp.name) / "missing"

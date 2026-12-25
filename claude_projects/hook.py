@@ -8,7 +8,7 @@ from typing import List, Mapping, Optional
 
 from .builds import name_launcher, track_build
 from .claude_registry import ClaudeRegistry, is_background
-from .clears import carry, claude_pid, follow_move, hand_over, take_over
+from .clears import ENTRY_KEY, carry, claude_pid, follow_move, hand_over, take_over
 from .events import END, status_for
 from .status_store import StatusStore, default_dir
 from .subagents import track
@@ -23,12 +23,12 @@ def iterm_session_guid(env: Mapping[str, str]) -> Optional[str]:
     return guid if separator and guid else None
 
 
-def background_env(env: Mapping[str, str], registry: ClaudeRegistry) -> Mapping[str, str]:
-    """env as the hook should read it. A background conversation's hooks say unattended, as a `claude -p` run's do,
-    though someone works in it, so that mark is dropped. It has no terminal split of its own either: an
-    ITERM_SESSION_ID inherited from whatever started the service names another tab, so that goes too. Claude Code
-    gives hooks no variable that says so (seen on 2.1.356); its process's registry entry does."""
-    if not is_background(registry.entry_for_pid(int(claude_pid(env) or 0))):
+def background_env(env: Mapping[str, str], entry: dict) -> Mapping[str, str]:
+    """env as the hook should read it, given the process's registry entry. A background conversation's hooks say
+    unattended, as a `claude -p` run's do, though someone works in it, so that mark is dropped. It has no terminal
+    split of its own either: an ITERM_SESSION_ID inherited from whatever started the service names another tab, so
+    that goes too. Claude Code gives hooks no variable that says so (seen on 2.1.356); the entry does."""
+    if not is_background(entry):
         return env
     return {name: value for name, value in env.items() if name not in (_ATTENDED_VAR, _ITERM_VAR)}
 
@@ -37,7 +37,7 @@ def handle(payload: dict, env: Mapping[str, str], store: StatusStore) -> None:
     if not attended(env):
         track_build(payload, env, store)  # being listed under the session that launched it is all a headless run may do
         return
-    hand_over(payload, env, store)  # first: a /clear's SessionEnd forgets the old id's shells below
+    hand_over(payload, env, store)  # first: a /clear's SessionEnd forgets the old id's shells and agents below
     follow_move(payload, env, store)  # and so does the SessionEnd of a conversation moved to the background
     _record_session(payload, env, store)
     name_launcher(payload, env)  # last: a failure here loses no status
@@ -99,9 +99,11 @@ def _scheduled(payload: dict) -> dict:
 
 
 def main() -> None:
-    """Never fails the Claude turn: any problem is swallowed and the hook exits 0 silently."""
+    """Never fails the Claude turn: any problem is swallowed and the hook exits 0 silently. The registry entry is read
+    once, for the env and for the payload, which carries it under ENTRY_KEY whatever stdin held there."""
     try:
-        env = background_env(os.environ, ClaudeRegistry())
-        handle(json.load(sys.stdin), env, StatusStore(default_dir(env)))
+        entry = ClaudeRegistry().entry_for_pid(int(claude_pid(os.environ) or 0))
+        env = background_env(os.environ, entry)
+        handle({**json.load(sys.stdin), ENTRY_KEY: entry}, env, StatusStore(default_dir(env)))
     except Exception:  # noqa: BLE001 - a status panel must never break Claude
         pass

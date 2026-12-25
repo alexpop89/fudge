@@ -3,6 +3,7 @@ import asyncio
 import itertools
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -214,12 +215,17 @@ def cli_user(text="hello", **fields):
     return dict(record, **fields)
 
 
-def end_notice(task_id, status="completed", operation="enqueue"):
+def iso_time(epoch):
+    """A time as Claude Code writes it into a transcript: 2026-12-24T23:06:20.499Z."""
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def end_notice(task_id, status="completed", timestamp="2026-12-18T10:00:39.452Z"):
     """The line Claude Code 2.1.353 writes to the transcript when a background task ends, idle or busy."""
     content = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>toolu_01N6x</tool-use-id>\n"
                f"<output-file>/private/tmp/claude-501/tasks/{task_id}.output</output-file>\n<status>{status}</status>\n"
                f'<summary>Background command "npm test" {status}</summary>\n</task-notification>')
-    return {"type": "queue-operation", "operation": operation, "timestamp": "2026-12-18T10:00:39.452Z", "sessionId": SID, "content": content}
+    return {"type": "queue-operation", "operation": "enqueue", "timestamp": timestamp, "sessionId": SID, "content": content}
 
 
 def folder_name(path):
