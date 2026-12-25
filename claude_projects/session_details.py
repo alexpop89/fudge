@@ -6,8 +6,9 @@ from typing import List, Optional, Sequence, Tuple
 
 from .builds import running_builds
 from .claude_registry import is_background, panel_status, user_name
+from .end_notices import forget_finished
 from .events import DONE, IDLE, UNKNOWN
-from .subagents import forget_finished, own_shells, running_agents
+from .subagents import own_shells, running_agents
 from .transcripts import is_session_id
 
 
@@ -23,8 +24,8 @@ class Details:
 
 class DetailsLookup:
     """Claude's live registry wins; hook status files cover sessions the registry doesn't describe.
-    A background shell ends when the session's transcript records its end, so reading a session's details also
-    forgets its finished shells.
+    A background shell ends when the session's transcript records its end, and an agent when it records an end no
+    SubagentStop reported (stopped, failed, a turn limit), so reading a session's details also forgets those that finished.
     registry: a FollowingRegistry, so a session reads as the conversation it shows.
     seen: last_seen(conversation_id) -> epoch seconds; idle since after that means done (finished, not seen yet)."""
 

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -10,7 +11,7 @@ from claude_projects.seen_store import SeenStore
 from claude_projects.session_details import Details, DetailsLookup
 from claude_projects.status_store import StatusStore
 from claude_projects.view_model import SessionSnapshot
-from tests.support import SID, FakeRegistry, FakeStore, end_notice, write_transcript
+from tests.support import SID, FakeRegistry, FakeStore, end_notice, iso_time, write_transcript
 
 OLD, NEW, BUILD, GONE = (f"{digit * 8}-{digit * 4}-4{digit * 3}-8{digit * 3}-{digit * 12}" for digit in "1234")
 SNAPSHOT = SessionSnapshot("s1", "Chat", "/terminal/cwd", pid=42)
@@ -131,6 +132,13 @@ class FinishedShellsTest(unittest.TestCase):
         self.assertEqual([agent["id"] for agent in result.agents], ["b2"])
         self.assertEqual(list(self.store.child("s1").records()), ["b2"])
         self.assertEqual(self.store.child(SID).records(), {})
+
+    def test_an_agent_the_transcript_says_was_stopped_goes_too_when_no_hook_reported_it(self):
+        stopped = write_transcript(self.dir, SID, [end_notice("a1", "killed", timestamp=iso_time(time.time() + 60))])
+        for task_id in ("a1", "a2"):
+            self.store.child("s1").write(task_id, {"type": "Explore", "started": 1.0, "transcript": str(stopped)})
+        result = self.details(dict(USER_ENTRY, sessionId=SID))
+        self.assertEqual([agent["id"] for agent in result.agents], ["a2"])
 
     def test_a_session_with_no_known_conversation_prunes_only_its_own_folder(self):
         self.shell("s1", "b1")

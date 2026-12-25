@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.transcripts import Conversation, ended_tasks, is_session_id, read_conversation, read_conversation_fast, user_prompts
-from tests.support import SID, cli_user, end_notice, folder_name, write_transcript
+from claude_projects.transcripts import Conversation, is_session_id, read_conversation, read_conversation_fast, user_prompts
+from tests.support import SID, cli_user, folder_name, write_transcript
 
 
 class ReadConversationTest(unittest.TestCase):
@@ -183,45 +183,6 @@ class ReadConversationTest(unittest.TestCase):
         path = self.dir / f"{SID}.jsonl"
         path.write_bytes(b'\xff\xfe junk\n{"type":"user","entrypoint":"cli","cwd":"/a","message":{"content":"ok"}}\n')
         self.assertEqual(read_conversation(path).prompt, "ok")
-
-
-class EndedTasksTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def ended(self, records, **options):
-        return ended_tasks(write_transcript(self.dir, SID, records), **options)
-
-    def test_names_the_tasks_whose_end_notice_the_transcript_holds(self):
-        records = [cli_user("go"), end_notice("b1"), end_notice("b2", "failed"), end_notice("b3", "stopped")]
-        self.assertEqual(self.ended(records), {"b1", "b2", "b3"})
-
-    def test_only_a_background_task_end_notice_counts(self):
-        prompt = {"type": "queue-operation", "operation": "enqueue", "content": "run the tests"}
-        quoted = {"type": "user", "message": {"content": "<task-id>b3</task-id> <status>completed</status>"}}
-        monitor_event = dict(end_notice("b4"), content="<task-notification>\n<task-id>b4</task-id>\n</task-notification>")
-        removed = {"type": "queue-operation", "operation": "remove"}
-        self.assertEqual(self.ended([prompt, quoted, monitor_event, removed, end_notice("b1")]), {"b1"})
-
-    def test_a_line_that_does_not_parse_does_not_hide_the_notices_around_it(self):
-        # a queue-operation line that fails to parse (Claude mid-write) is skipped, not fatal to the scan
-        for broken in ('{"type":"queue-operation","operation":"enqueue","content":"<task-notif', '[{"type":"queue-operation"}]'):
-            with self.subTest(broken=broken):
-                self.assertEqual(self.ended([end_notice("b1"), broken, end_notice("b2")]), {"b1", "b2"})
-
-    def test_reads_only_the_last_tail_bytes(self):
-        filler = [{"type": "assistant", "message": {"content": "x" * 200}}] * 20
-        path = write_transcript(self.dir, SID, [end_notice("old")] + filler + [end_notice("new")])
-        self.assertEqual(ended_tasks(path, tail=2048), {"new"})
-        self.assertEqual(ended_tasks(path), {"old", "new"})
-
-    def test_a_missing_or_unreadable_file_names_nothing(self):
-        self.assertEqual(ended_tasks(self.dir / "missing.jsonl"), set())
-        self.assertEqual(ended_tasks(self.dir), set())
 
 
 class IsSessionIdTest(unittest.TestCase):
