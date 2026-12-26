@@ -109,9 +109,8 @@ class MainTest(unittest.TestCase):
         self.assertEqual(asked.call_args_list, [mock.call(locale.LC_ALL, ""), mock.call(locale.LC_CTYPE, "C.UTF-8")])
 
     def test_a_background_session_is_drawn_dim(self):
-        with mock.patch.multiple(curses, start_color=mock.DEFAULT, use_default_colors=mock.DEFAULT,
-                                 init_pair=mock.DEFAULT, color_pair=mock.DEFAULT):
-            self.assertEqual(tui_app._attributes()["background"], curses.A_DIM)
+        with mock.patch.object(tui_app, "curses") as fake:
+            self.assertEqual(tui_app._attributes()["background"], fake.A_DIM)
 
 
 class TerminalTest(unittest.TestCase):

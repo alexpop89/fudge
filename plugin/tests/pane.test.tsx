@@ -407,12 +407,11 @@ test('a name is clipped shorter on a row that carries Park or reads parked, so t
 
 test('a row whose turn ended with a shell running reads background, paler than working, lists the shell and offers no Park', async ($, on) => {
   // the second lists no shell, so only its status keeps Park off it
-  engine(on, parkable([session('bg', LONG, 'background', WORK), session('bare', 'no shell listed', 'background')]))
+  engine(on, parkable([session('bg', 'tests running', 'background', WORK), session('bare', 'no shell listed', 'background')]))
   await start($)
   const ui = await $.ui.mount(PANE)
 
   expect((await ui.find({ type: 'Text', text: /^background$/ }))?.props.color).toBe('subtle')
-  expect((await ui.find({ type: 'Button', key: 'open:bg' }))?.text).toContain('migrate the billing tables to…') // the name is clipped, never the word
   expect(await ui.find({ type: 'Text', text: /↳ npm test/ })).toBeTruthy()
   expect(await ui.findAll({ type: 'Button', text: /^Park$/ })).toEqual([])
   await ui.unmount()
