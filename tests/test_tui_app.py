@@ -108,6 +108,10 @@ class MainTest(unittest.TestCase):
             tui_app._set_locale()
         self.assertEqual(asked.call_args_list, [mock.call(locale.LC_ALL, ""), mock.call(locale.LC_CTYPE, "C.UTF-8")])
 
+    def test_a_background_session_is_drawn_dim(self):
+        with mock.patch.object(tui_app, "curses") as fake:
+            self.assertEqual(tui_app._attributes()["background"], fake.A_DIM)
+
 
 class TerminalTest(unittest.TestCase):
     """The real view in a pseudo-terminal of its own, its state and its git all inside a temporary folder."""

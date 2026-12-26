@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 WORKING, WAITING, IDLE = "working", "waiting", "idle"
+BACKGROUND = "background"  # the turn ended but a background shell still runs; only Claude's registry says so
 UNKNOWN = "unknown"  # no source has reported a status yet
 DONE = "done"  # finished a turn while you were not looking at it; set by the panel, not by Claude
 CLOSED = "closed"  # a pinned or parked conversation with no open session; set by the panel
