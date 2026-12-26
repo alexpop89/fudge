@@ -70,9 +70,10 @@ class ViewBuilderTest(unittest.TestCase):
             "agents": [{"id": "a1", "type": "Explore", "description": "", "started": 1700000001.0}]}])
 
     def test_sessions_sort_by_urgency_then_tab_order(self):
-        statuses = {"i1": "idle", "w1": "working", "u1": "unknown", "q1": "waiting", "w2": "working", "d1": "done"}
+        statuses = {"i1": "idle", "b1": "background", "w1": "working", "u1": "unknown", "q1": "waiting", "w2": "working",
+                    "d1": "done"}
         view = build([snap(sid, "/r") for sid in statuses], details={sid: (s, "") for sid, s in statuses.items()})
-        self.assertEqual([s["id"] for s in view["projects"][0]["sessions"]], ["q1", "d1", "w1", "w2", "i1", "u1"])
+        self.assertEqual([s["id"] for s in view["projects"][0]["sessions"]], ["q1", "d1", "w1", "w2", "b1", "i1", "u1"])
 
     def test_open_sessions_say_whether_their_conversation_is_pinned(self):
         view = build([snap("a", "/r"), snap("b", "/r")], pinned=FakePinned(pinned={"c-b"}))

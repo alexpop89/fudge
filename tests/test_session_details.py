@@ -86,6 +86,8 @@ class DetailsLookupTest(unittest.TestCase):
     def test_only_an_idle_session_with_a_known_conversation_can_be_done(self):
         self.assertEqual(details(dict(USER_ENTRY, sessionId="c-1", statusUpdatedAt=2_000_000), seen_at=0.0).status, "working")
         self.assertEqual(details(dict(USER_ENTRY, status="idle", statusUpdatedAt=2_000_000), seen_at=0.0).status, "idle")
+        shell = dict(USER_ENTRY, status="shell", sessionId="c-1", statusUpdatedAt=2_000_000)
+        self.assertEqual(details(shell, seen_at=0.0).status, "background")
 
     def test_a_conversation_first_read_at_work_is_noted_then_so_its_first_finish_shows(self):
         now, registry = [1000.0], FakeRegistry({42: dict(USER_ENTRY, sessionId=SID)})

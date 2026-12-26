@@ -240,9 +240,30 @@ class UnparkScriptTest(unittest.TestCase):
         return subprocess.run(["/usr/bin/python3", str(script), *args], env={"HOME": home, "PATH": os.environ["PATH"]},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
 
-    def listed(self, home):
+    def rows(self, home):
         projects = json.loads(self.fudge(home, "--json").stdout)["projects"]
-        return [row["conversation"] for project in projects for row in project["sessions"]]
+        return [row for project in projects for row in project["sessions"]]
+
+    def listed(self, home):
+        return [row["conversation"] for row in self.rows(home)]
+
+    def hook(self, home, event, **fields):
+        script = Path(__file__).resolve().parent.parent / "record_status.py"
+        payload = json.dumps(dict(fields, hook_event_name=event, session_id=LIVE, cwd=home))
+        subprocess.run(["/usr/bin/python3", str(script)], env={"HOME": home, "PATH": os.environ["PATH"]},
+                       input=payload, capture_output=True, text=True, timeout=30, check=True)
+
+    def test_a_turn_ended_with_a_shell_running_lists_as_background_with_that_shell(self):
+        with tempfile.TemporaryDirectory() as home:
+            sessions = Path(home) / ".claude" / "sessions"
+            sessions.mkdir(parents=True)
+            entry = {"sessionId": LIVE, "status": "shell"}  # under this process: alive, and nothing here signals it
+            (sessions / f"{os.getpid()}.json").write_text(json.dumps(entry))
+            self.hook(home, "PostToolUse", tool_name="Bash", tool_response={"backgroundTaskId": "b1"})
+            task = {"id": "b1", "status": "running", "description": "npm test"}
+            self.hook(home, "Stop", background_tasks=[task])  # the hook's own record now says idle
+            [row] = self.rows(home)
+            self.assertEqual((row["status"], [shell["description"] for shell in row["agents"]]), ("background", ["npm test"]))
 
     def test_unpark_takes_a_parked_row_off_the_list(self):
         with tempfile.TemporaryDirectory() as home:

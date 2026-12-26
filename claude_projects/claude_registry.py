@@ -10,13 +10,13 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from .events import IDLE, WAITING, WORKING
+from .events import BACKGROUND, IDLE, WAITING, WORKING
 from .transcripts import is_session_id
 
 DEFAULT_DIR = Path.home() / ".claude" / "sessions"
 _JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # it is typed into a terminal, so nothing a shell or a tty acts on
-# "shell": the turn ended but a background shell (a build, a test run) still runs, so the session is still working.
-_PANEL_STATUS = {"busy": WORKING, "shell": WORKING, "waiting": WAITING, "idle": IDLE}
+# "shell": the turn ended but a background shell (a build, a test run) still runs, so it is neither working nor idle.
+_PANEL_STATUS = {"busy": WORKING, "shell": BACKGROUND, "waiting": WAITING, "idle": IDLE}
 
 
 def pid_alive(pid: int) -> bool:

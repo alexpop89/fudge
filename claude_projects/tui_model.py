@@ -13,7 +13,7 @@ _STALE_SECONDS = 15 * 60
 @dataclass(frozen=True)
 class Span:
     text: str
-    style: str = ""  # "", bold, muted, waiting, done, working, idle, unknown, closed
+    style: str = ""  # "", bold, muted, waiting, done, working, background, idle, unknown, closed
 
 
 @dataclass(frozen=True)

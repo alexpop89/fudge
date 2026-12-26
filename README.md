@@ -37,7 +37,7 @@ Inspired by [Herdr](https://herdr.dev), built for people who'd rather stay in iT
 
 ## What it does
 
-- **Sessions grouped by project.** Every Claude Code session on your Mac, grouped by the git repository it runs in, with its status: working, waiting on you, finished, or idle. Click one to jump to its iTerm2 tab.
+- **Sessions grouped by project.** Every Claude Code session on your Mac, grouped by the git repository it runs in, with its status: working, waiting on you, finished, background (Claude has finished its turn, but a command it started still runs), or idle. Click one to jump to its iTerm2 tab.
 - **Needs you.** Sessions waiting on you (a question, a permission prompt, a plan to approve) are listed at the top, longest wait first. In iTerm2 their tab also turns red and you get a notification; clicking it takes you to the session.
 - **Finished.** A session that finishes a turn while you're looking at another tab moves to Finished, and in iTerm2 its tab turns green, until you look at it, press **Seen** or, if it has been [parked](#parking), open it again.
 - **Background work.** What a session has running in the background shows up under it, with how long it's been running: the subagents it starts, with their task; the commands it runs in the background itself, such as a test run or a dev server; and the headless `claude -p` runs it launches, such as a background build, by the name of the folder each one works in. Each row goes away when its work ends. An agent waiting on its own background command (a test run, a build) stays listed as *waiting* until it's really done.
@@ -140,7 +140,7 @@ To keep that from ever happening, set both `park_after_seconds` and `park_idle_a
 
 Fudge never parks, when you ask or by itself:
 
-- a conversation that is working, waiting for you, or running a command you typed with `!`;
+- a conversation that is working, listed as background, waiting for you, or running a command you typed with `!`;
 - one with background commands, `claude -p` runs or subagents listed under it;
 - one with something scheduled: a reminder, a loop or a repeating job;
 - one where it can't know whether something is scheduled, until that conversation next finishes a turn: its last turn was interrupted or ended on an error or a usage limit, it was opened or cleared and has had no turn since, or it last finished before you updated Fudge to a version with parking;

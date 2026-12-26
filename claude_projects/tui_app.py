@@ -27,7 +27,7 @@ _POLL_MS = 250
 _KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace",
          "\n": "enter", "\r": "enter", "\x1b": "escape", "\x7f": "backspace", "\b": "backspace"}
 _COLORS = {"waiting": curses.COLOR_RED, "done": curses.COLOR_GREEN, "working": curses.COLOR_YELLOW}
-_DIM = ("muted", "idle", "unknown", "closed")
+_DIM = ("muted", "background", "idle", "unknown", "closed")
 _FALLBACK_LOCALE = "C.UTF-8"  # draws every character and needs no language installed
 
 

@@ -97,7 +97,7 @@ class PidAliveTest(unittest.TestCase):
 
 class PanelStatusTest(unittest.TestCase):
     def test_maps_registry_statuses(self):
-        cases = {"busy": "working", "shell": "working", "waiting": "waiting", "idle": "idle", "compacting": None,
+        cases = {"busy": "working", "shell": "background", "waiting": "waiting", "idle": "idle", "compacting": None,
                  None: None}
         for status, expected in cases.items():
             with self.subTest(status=status):

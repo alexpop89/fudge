@@ -5,10 +5,10 @@ import os
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from .events import CLOSED, DONE, IDLE, UNKNOWN, WAITING, WORKING
+from .events import BACKGROUND, CLOSED, DONE, IDLE, UNKNOWN, WAITING, WORKING
 from .labels import ProjectLabels
 
-_STATUS_RANK = {WAITING: 0, DONE: 1, WORKING: 2, IDLE: 3, UNKNOWN: 4, CLOSED: 5}
+_STATUS_RANK = {WAITING: 0, DONE: 1, WORKING: 2, BACKGROUND: 3, IDLE: 4, UNKNOWN: 5, CLOSED: 6}
 
 
 @dataclass(frozen=True)
