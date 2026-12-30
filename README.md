@@ -112,8 +112,8 @@ Its settings are behind **⚙ Settings** at the top right of Fudge: click a side
 | Option | Default | What it does |
 |---|---|---|
 | `side` | right | Right: the pane. Bottom: the list in the band above the prompt. |
-| `park_after_seconds` | 21600, 6 hours (at least 60) | How long a conversation stays in Finished before Fudge [parks](#parking) it by itself. |
-| `park_idle_after_seconds` | 3600, 1 hour (at least 60) | How long after you last looked at an idle conversation Fudge parks it by itself. To turn automatic parking off, see [Parking](#parking). |
+| `park_after_seconds` | 86400, 24 hours (at least 60) | How long a conversation stays in Finished before Fudge [parks](#parking) it by itself. |
+| `park_idle_after_seconds` | 86400, 24 hours (at least 60) | How long after you last looked at an idle conversation Fudge parks it by itself. To turn automatic parking off, see [Parking](#parking). |
 | `older_refresh_seconds` | 60 (at least 5) | While Older conversations is open, how old its list may get before Fudge reads your transcripts again. |
 | `older_timeout_seconds` | 30 (at least 1) | How long one read of your history may run before Fudge gives up and says so. |
 | `poll_seconds` | 10 (at least 1) | How often the Fudge in the tab you're looking at checks for anything it wasn't told about, and brings its ages up to date. Changes Fudge is told about show at once. |
@@ -134,7 +134,7 @@ To get the conversation back, click its row in Fudge. With the Fudge iTerm2 scri
 
 To park a conversation yourself, press **Park** on its row, in Finished or, for an idle one, under its project, however recent it is. If Fudge won't park it, it says why. The small ✕ on a parked row takes it off the list: the conversation moves to Older conversations and nothing in it is lost. A pinned one keeps its pin, and so its row.
 
-The pane also parks by itself: a conversation that has been in Finished for 6 hours, and an idle one, which is one you've already seen, 1 hour after you last looked at it. Hours your Mac sleeps count, so in the morning you may find yesterday's conversations parked.
+The pane also parks by itself: a conversation that has been in Finished for 24 hours, and an idle one, which is one you've already seen, 24 hours after you last looked at it. Hours your Mac sleeps count, so on Monday you may find Friday's conversations parked.
 
 To keep that from ever happening, set both `park_after_seconds` and `park_idle_after_seconds` to a very large number, such as 31536000 (a year). One alone isn't enough: a finished conversation becomes idle once you look at it, and then the second option parks it.
 
@@ -156,7 +156,7 @@ Before you rely on parking, know that:
 - Pressing **Park** in the first seconds after a conversation finishes can cut off another plugin's end-of-turn hook.
 - A process Claude Code doesn't report, such as one a command started with `&`, isn't protected and may end with the conversation.
 - The flags and shell variables a conversation was started with, such as `--mcp-config`, `--settings`, `--add-dir` or a permission mode, don't come back with its history. They have to come from your `claude` alias, or you type them again.
-- A conversation you drive from your phone through Remote Control is parked too, by default after 6 hours in Finished or 1 hour idle without a turn. It resumes whole on your Mac, but you can't resume it from the phone.
+- A conversation you drive from your phone through Remote Control is parked too, by default after 24 hours in Finished or idle without a turn. It resumes whole on your Mac, but you can't resume it from the phone.
 - Claude Code deletes a conversation nobody has written in for 30 days, and a parked one can't be opened after that. Its `cleanupPeriodDays` setting changes how long that is.
 - A conversation started with `claude --worktree` keeps its folder, branch and uncommitted files, and resumes in the same place.
 
