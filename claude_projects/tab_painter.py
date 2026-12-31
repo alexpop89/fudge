@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable, Dict, Mapping, Optional
 
-from .events import CLOSED, DONE, WAITING
+from .events import DONE, WAITING
 
 PAINTED = frozenset({WAITING, DONE})
 Paint = Callable[[str, Optional[str]], Awaitable[None]]  # paint(session_id, status); None clears the tab color
@@ -26,10 +26,9 @@ class TabPainter:
 def conversations_of(state: dict) -> Dict[str, str]:
     """iTerm2 session id -> the Claude conversation it holds, for marking the one in front of you seen."""
     return {session["id"]: session["conversation"] for project in state["projects"] for session in project["sessions"]
-            if session["status"] != CLOSED and session.get("conversation")}
+            if session.get("conversation")}
 
 
 def statuses_of(state: dict) -> Dict[str, str]:
-    """iTerm2 session id -> status; pinned closed conversations have no session, so they are left out."""
-    return {session["id"]: session["status"] for project in state["projects"] for session in project["sessions"]
-            if session["status"] != CLOSED}
+    """iTerm2 session id -> status."""
+    return {session["id"]: session["status"] for project in state["projects"] for session in project["sessions"]}

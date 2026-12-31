@@ -19,11 +19,10 @@ import iterm2
 from .auto_namer import AutoNamer
 from .claude_registry import ClaudeRegistry
 from .events import DONE, WAITING
-from .history_index import HistoryIndex
+from .history_index import DirectTranscripts
 from .iterm_launcher import ItermLauncher
 from .open_conversations import OpenConversations
 from .panel_address import PanelAddress
-from .pins import PinnedConversations, PinStore
 from .iterm_source import ItermSessionSource
 from .iterm_terminal import ItermTerminal
 from .moves import FollowingRegistry
@@ -48,15 +47,12 @@ _TTY = re.compile(r"/dev/ttys[0-9]+")
 
 def build_services(app: iterm2.App, connection: iterm2.Connection, seen: SeenStore) -> Tuple[Services, FollowingRegistry]:
     """The script's services, and Claude's registry as the tabs show it, which naming them reads too."""
-    registry, resolver, index = ClaudeRegistry(), ProjectResolver(), HistoryIndex()
+    registry, resolver = ClaudeRegistry(), ProjectResolver()
     shown = FollowingRegistry(registry)  # a parked tab reads as the background conversation it shows
     details = DetailsLookup(StatusStore(default_dir(os.environ)), shown, seen)
-    # Nothing shows the rows of pinned conversations from here any more, but building them keeps `index` warm for
-    # `resumer`: opening a conversation looks it up there, and a first read of a big history takes seconds, against
-    # the 5 s that `fudge --open` waits.
-    builder = ViewBuilder(details, resolver, PinnedConversations(PinStore(), index, resolver))
+    builder = ViewBuilder(details, resolver)
     opened = _open_conversations(app, registry)
-    resumer = Resumer(index, opened, ItermLauncher(_tab_opener(app, connection)))
+    resumer = Resumer(DirectTranscripts, opened, ItermLauncher(_tab_opener(app, connection)))
     return Services(ItermSessionSource(app), builder, ItermTerminal(app), resumer, opened), shown
 
 
@@ -188,7 +184,7 @@ async def main(connection: iterm2.Connection) -> None:
     lock, seen = _only_copy(), SeenStore()  # noqa: F841 - the lock is kept until we exit
     services, shown = build_services(app, connection, seen)
     await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
-    namer = AutoNamer(shown, ItermTerminal(app), ConversationNamer(HistoryIndex()))
+    namer = AutoNamer(shown, ItermTerminal(app), ConversationNamer(DirectTranscripts))
     layout = TabLayout()
     watchers = Watchers(seen, _focused(app), {}, TabPainter(_tab_paint(app)), WaitingAlerts(_post_notification(app)), namer,
                         lambda: asyncio.to_thread(layout.save, tabs_of(app), places_of(app), active_of(app)))  # read here, written off the loop

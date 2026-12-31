@@ -1,6 +1,7 @@
 """The terminal panel's core: every Claude session on this machine, built from Claude Code's own files without iTerm2.
 
-It shares the state builder and pins with the iTerm2 script; only where the sessions come from differs.
+It shares the state builder with the iTerm2 script, which lists iTerm2's own sessions and no pins. Here the sessions
+come from Claude's registry, and pinned conversations are listed too.
 """
 from __future__ import annotations
 

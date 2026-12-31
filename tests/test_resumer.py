@@ -12,16 +12,6 @@ OTHER_SID = "6d3b7f0e-9a41-4c2e-8f55-0b1c2d3e4f5a"
 WAIT = 5  # seconds; only a failing test ever waits this long
 
 
-class FakeIndex:
-    def __init__(self, conversation=None, *others):
-        self.conversations = {found.session_id: found for found in (conversation, *others) if found}
-        self.asked = []
-
-    def find(self, session_id):
-        self.asked.append(session_id)
-        return (self.conversations[session_id], 1.0) if session_id in self.conversations else None
-
-
 class ResumerTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -31,9 +21,11 @@ class ResumerTest(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def resumer(self, conversation="default", live=(), error=None, tab_open=lambda _tab: False, jobs=None, others=()):
-        index = FakeIndex(self.conversation if conversation == "default" else conversation, *others)
+        known = (self.conversation if conversation == "default" else conversation, *others)
+        transcripts = {found.session_id: (found, 1.0) for found in known if found}
         self.launcher = FakeLauncher(error)
-        return Resumer(index, OpenConversations(FakeRegistry(live=live, jobs=jobs), tab_open), self.launcher)
+        opened = OpenConversations(FakeRegistry(live=live, jobs=jobs), tab_open)
+        return Resumer(lambda: transcripts, opened, self.launcher)
 
     async def test_a_background_conversation_gets_a_tab_attached_to_it_never_a_second_copy(self):
         resumer = self.resumer(live={SID}, jobs={SID: "38185197"})
@@ -68,7 +60,7 @@ class ResumerTest(unittest.IsolatedAsyncioTestCase):
         result = await self.resumer(error=LaunchFailed("no window")).resume(SID)
         self.assertEqual(result, {"ok": False, "error": "Couldn't open a new iTerm2 tab."})
 
-    async def test_success_hands_the_indexed_folder_to_the_launcher(self):
+    async def test_success_hands_the_conversations_folder_to_the_launcher(self):
         resumer = self.resumer()
         self.assertEqual(await resumer.resume(SID), {"ok": True})
         self.assertEqual(self.launcher.opened, [(self.tmp.name, SID)])

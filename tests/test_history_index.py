@@ -3,8 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from claude_projects.history_index import HistoryIndex
-from claude_projects.pane_snapshot import DirectTranscripts
+from claude_projects.history_index import DirectTranscripts, HistoryIndex
 from claude_projects.transcripts import Conversation
 from tests.support import cli_user, folder_name, write_transcript
 
@@ -69,7 +68,6 @@ class HistoryIndexTest(unittest.TestCase):
         self.assertEqual(len(self.index.entries()), 2)
         path.unlink()
         self.assertEqual([c.session_id for c, _ in self.index.entries()], [B])
-        self.assertIsNone(self.index.find(A))
 
     def test_only_uuid_named_files_one_folder_deep(self):
         self.put(A, name="notes.jsonl")
@@ -83,19 +81,13 @@ class HistoryIndexTest(unittest.TestCase):
         self.put(A, "skip")
         self.assertEqual((self.index.entries(), self.index.entries()), ([], []))
         self.assertEqual(self.reader.calls, [f"{A}.jsonl"])
-        self.assertIsNone(self.index.find(A))
-
-    def test_find_returns_the_entry_or_none(self):
-        self.put(A)
-        self.assertEqual(self.index.find(A)[0].session_id, A)
-        self.assertIsNone(self.index.find(B))
 
     def test_the_newest_file_wins_when_an_id_appears_in_two_folders(self):
         old, new = self.put(A, "old", folder="one"), self.put(A, "new", folder="two")
         os.utime(old, (1_600_000_000, 1_600_000_000))
         os.utime(new, (1_700_000_000, 1_700_000_000))
         self.assertEqual(self.titles(), ["new"])
-        self.assertEqual(self.index.find(A)[0].title, "new")
+        self.assertEqual(DirectTranscripts(self.dir, self.reader).get(A)[0].title, "new")
 
     def test_a_conversation_linked_into_another_project_is_listed_from_the_link(self):
         disk = tempfile.TemporaryDirectory()
@@ -106,12 +98,25 @@ class HistoryIndexTest(unittest.TestCase):
             real = write_transcript(self.dir, session_id, [cli_user("p", cwd=str(started)), cli_user("q", cwd=str(moved))], project=folder_name(started))
             (self.dir / folder_name(moved)).mkdir(exist_ok=True)
             (self.dir / folder_name(moved) / real.name).symlink_to(real)
+        listed = {conversation.session_id: conversation.cwd for conversation, _ in HistoryIndex(self.dir).entries()}
         for session_id, moved in ((A, two), (B, one)):
-            self.assertEqual(HistoryIndex(self.dir).find(session_id)[0].cwd, str(moved))
+            self.assertEqual(listed[session_id], str(moved))
             self.assertEqual(DirectTranscripts(self.dir).get(session_id)[0].cwd, str(moved))
 
     def test_a_missing_directory_is_empty(self):
         self.assertEqual(HistoryIndex(self.dir / "nope", self.reader).entries(), [])
+
+    def test_a_direct_lookup_finds_nothing_for_an_id_with_glob_characters(self):
+        self.put(A)
+        direct = DirectTranscripts(self.dir, self.reader)
+        self.assertEqual([direct.get(text) for text in ("*", f"{A[:-1]}?", f"[a]{A[1:]}")], [None, None, None])
+        self.assertEqual(self.reader.calls, [])
+
+    def test_a_dangling_link_does_not_hide_the_copy_that_is_still_there(self):
+        self.put(A, folder="one")
+        (self.dir / "two").mkdir()
+        (self.dir / "two" / f"{A}.jsonl").symlink_to(self.dir / "gone")
+        self.assertEqual(DirectTranscripts(self.dir, self.reader).get(A)[0].title, "t")
 
 
 if __name__ == "__main__":

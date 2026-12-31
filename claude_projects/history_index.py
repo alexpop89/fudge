@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
@@ -22,13 +21,17 @@ class DirectTranscripts:
         self._found: Dict[str, Optional[Found]] = {}
 
     def get(self, session_id: str) -> Optional[Found]:
+        if not is_session_id(session_id):  # it goes into a glob pattern, where `*` would match any conversation
+            return None
         if session_id not in self._found:
             self._found[session_id] = self._newest(session_id)
         return self._found[session_id]
 
     def _newest(self, session_id: str) -> Optional[Found]:
-        # the newest file, and a link over the file it points at, as HistoryIndex chooses
-        paths = sorted(self._projects.glob(f"*/{session_id}.jsonl"), key=lambda path: (path.stat().st_mtime, path.is_symlink()))
+        # The newest file, and a link over the file it points at. Unlike HistoryIndex, no older copy stands in when that
+        # one reads as no conversation (only titles, a headless run): the namer would rename over a name the user gave in it.
+        files = filter(Path.exists, self._projects.glob(f"*/{session_id}.jsonl"))  # from 3.12, glob lists dangling links
+        paths = sorted(files, key=lambda path: (path.stat().st_mtime, path.is_symlink()))
         conversation = self._reader(paths[-1]) if paths else None
         return (conversation, paths[-1].stat().st_mtime) if conversation else None
 
@@ -41,20 +44,14 @@ class _Cached(NamedTuple):
 
 
 class HistoryIndex:
-    """reader: path -> Optional[Conversation]. Calls come from worker threads, so the cache is locked."""
+    """reader: path -> Optional[Conversation]."""
 
     def __init__(self, directory: Path = DEFAULT_DIR, reader: Callable = read_conversation):
         self._dir, self._reader = Path(directory), reader
         self._cache: Dict[Path, _Cached] = {}
-        self._lock = threading.Lock()
 
     def entries(self) -> List[Found]:
-        with self._lock:
-            return list(self._newest().values())
-
-    def find(self, session_id: str) -> Optional[Found]:
-        with self._lock:
-            return self._newest().get(session_id)
+        return list(self._newest().values())
 
     def _newest(self) -> Dict[str, Found]:
         """One entry per session id: a session copied into two folders keeps its most recently touched file, and a
@@ -89,20 +86,18 @@ class HistoryIndex:
 
 class TranscriptCache:
     """The index's conversations by id, re-read at most every 15 seconds: reading every transcript's timestamp each
-    second would be wasteful. Read from worker threads, so the refresh is locked."""
+    second would be wasteful."""
 
     def __init__(self, index, clock: Callable[[], float] = time.monotonic, ttl: float = 15.0):
         self._index, self._clock, self._ttl = index, clock, ttl
         self._found: Dict[str, Found] = {}
         self._read_at: Optional[float] = None
-        self._lock = threading.Lock()
 
     def get(self, session_id: str) -> Optional[Found]:
         return self.all().get(session_id)
 
     def all(self) -> Dict[str, Found]:
-        with self._lock:
-            if self._read_at is None or self._clock() - self._read_at >= self._ttl:
-                self._found = {conversation.session_id: (conversation, mtime) for conversation, mtime in self._index.entries()}
-                self._read_at = self._clock()
-            return self._found
+        if self._read_at is None or self._clock() - self._read_at >= self._ttl:
+            self._found = {conversation.session_id: (conversation, mtime) for conversation, mtime in self._index.entries()}
+            self._read_at = self._clock()
+        return self._found

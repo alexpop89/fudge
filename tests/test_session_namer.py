@@ -2,8 +2,10 @@ import json
 import subprocess
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 
+from claude_projects.history_index import DirectTranscripts
 from claude_projects.session_namer import ConversationNamer, ask_claude, clean_suggestion, digest
 from claude_projects.transcripts import Conversation
 from tests.support import cli_user, write_transcript
@@ -83,13 +85,16 @@ class AskClaudeTest(unittest.TestCase):
         self.assertIsNone(self.ask(run, "00000000-0000-4000-8000-000000000000"))
         self.assertEqual(run.calls, [])
 
+    def test_a_dangling_link_beside_the_transcript_is_passed_over(self):
+        (self.dir / "moved").mkdir()
+        (self.dir / "moved" / f"{SID}.jsonl").symlink_to(self.dir / "gone")
+        self.assertEqual(self.ask(FakeRun()), "Herdr-style iTerm panel")
 
-class FakeIndex:
-    def __init__(self, conversation=None):
-        self.conversation = conversation
 
-    def find(self, session_id):
-        return (self.conversation, 0.0) if self.conversation else None
+def namer_of(found, ask):
+    """A namer whose lookup of SID gives `found`."""
+    transcripts = {SID: (found, 0.0)} if found else {}
+    return ConversationNamer(lambda **_: transcripts, ask=ask)
 
 
 def conversation(named=False, ai_title="Tab title"):
@@ -98,17 +103,25 @@ def conversation(named=False, ai_title="Tab title"):
 
 class ConversationNamerTest(unittest.TestCase):
     def test_prefers_claudes_name_for_the_whole_conversation(self):
-        namer = ConversationNamer(FakeIndex(conversation()), ask=lambda found: f"Whole {found.ai_title}")
+        namer = namer_of(conversation(), ask=lambda found: f"Whole {found.ai_title}")
         self.assertEqual(namer(SID), "Whole Tab title")
 
     def test_falls_back_to_the_tab_title(self):
-        self.assertEqual(ConversationNamer(FakeIndex(conversation()), ask=lambda found: None)(SID), "Tab title")
+        self.assertEqual(namer_of(conversation(), ask=lambda found: None)(SID), "Tab title")
 
     def test_leaves_alone_named_unknown_or_unnameable_conversations(self):
         never = lambda found: self.fail("asked Claude")  # noqa: E731
-        self.assertIsNone(ConversationNamer(FakeIndex(conversation(named=True)), ask=never)(SID))
-        self.assertIsNone(ConversationNamer(FakeIndex(None), ask=never)(SID))
-        self.assertIsNone(ConversationNamer(FakeIndex(conversation(ai_title="")), ask=lambda found: None)(SID))
+        self.assertIsNone(namer_of(conversation(named=True), ask=never)(SID))
+        self.assertIsNone(namer_of(None, ask=never)(SID))
+        self.assertIsNone(namer_of(conversation(ai_title=""), ask=lambda found: None)(SID))
+
+    def test_leaves_alone_a_name_that_sits_only_in_the_middle_of_a_big_conversation(self):
+        filler = {"type": "assistant", "text": "x" * (1 << 20)}  # one line as long as the tail the two-ends read takes
+        named = {"type": "custom-title", "customTitle": "Mine", "sessionId": SID}
+        with tempfile.TemporaryDirectory() as folder:
+            write_transcript(folder, SID, [cli_user("p"), filler, named, filler])
+            namer = ConversationNamer(partial(DirectTranscripts, folder), ask=lambda found: self.fail("asked Claude"))
+            self.assertIsNone(namer(SID))
 
 
 if __name__ == "__main__":

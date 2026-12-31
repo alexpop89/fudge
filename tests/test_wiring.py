@@ -3,12 +3,13 @@ import asyncio
 import json
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
 from claude_projects.claude_registry import ClaudeRegistry
 from claude_projects.seen_store import SeenStore
-from claude_projects.history_index import HistoryIndex
+from claude_projects.history_index import DirectTranscripts
 from claude_projects.hook import handle
 from claude_projects.iterm_bridge import focus_session
 from claude_projects.moves import FollowingRegistry
@@ -19,7 +20,6 @@ from claude_projects.iterm_terminal import ItermTerminal
 from claude_projects.projects import ProjectResolver
 from claude_projects.resumer import Resumer
 from claude_projects.open_conversations import OpenConversations
-from claude_projects.pins import PinnedConversations, PinStore
 from claude_projects.server import PanelServer
 from claude_projects.session_details import DetailsLookup
 from claude_projects.status_store import StatusStore
@@ -63,14 +63,13 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.app = app = FakeApp(FakeWindow(FakeTab(self.byte), FakeTab(self.pawpy)))
         terminal = ItermTerminal(app)
         resolver = ProjectResolver(git_root=lambda cwd: None)
-        pinned = PinnedConversations(PinStore(base / "pins.json"), HistoryIndex(self.projects), resolver)
         shown = FollowingRegistry(registry)  # as app.py wires it
-        builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), resolver, pinned, home="/Users/me")
+        builder = ViewBuilder(DetailsLookup(self.store, shown, SeenStore(base / "seen")), resolver, home="/Users/me")
         self.write_history()
         opened = OpenConversations(registry, lambda tab_id: app.get_session_by_id(tab_id) is not None)
         self.new_tab = FakeSession("S-NEW")
         self.factory = FakeTabFactory(self.new_tab)
-        resumer = Resumer(HistoryIndex(self.projects), opened, ItermLauncher(self.factory))
+        resumer = Resumer(partial(DirectTranscripts, self.projects), opened, ItermLauncher(self.factory))
         self.server = PanelServer(build_routes(Services(ItermSessionSource(app), builder, terminal, resumer, opened)))
         self.base = await self.server.start()
 
@@ -182,6 +181,12 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
     async def test_resume_of_an_sdk_conversation_is_404(self):
         self.assertEqual((await http_request(self.base + f"resume?id={SDK_ID}", "POST"))[0], 404)
         self.assertEqual(self.new_tab.sent, [])
+
+    async def test_a_conversation_started_after_the_script_can_be_opened(self):
+        url = self.base + f"resume?id={BUILD_ID}"
+        self.assertEqual((await http_request(url, "POST"))[0], 404)
+        write_transcript(self.projects, BUILD_ID, [cli_user("started since", cwd=str(self.workdir))])
+        self.assertEqual((await http_request(url, "POST"))[0], 200)
 
     async def test_resume_of_a_live_conversation_is_409(self):
         status, _, body = await http_request(self.base + f"resume?id={LIVE_ID}", "POST")
