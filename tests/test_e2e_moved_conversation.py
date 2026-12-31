@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+from claude_projects.desktop import iterm_script_running
 from claude_projects.installer import EVENTS, HOOK_COMMAND
 from claude_projects.panel_address import PanelAddress
 from claude_projects.status_store import StatusStore
@@ -25,15 +26,29 @@ WAIT, POLL = 10, 0.05  # seconds: how long a test waits for the script, and how 
 # app.py's own main, run whole over one fake tab, with iterm2 stood in. It stops by itself after SCRIPT_LIFETIME: a
 # test run killed hard must not leave a script that goes on to update itself and restart onto the developer's own.
 SCRIPT = """
-import asyncio, sys
+import asyncio, os, sys
 from unittest import mock
 sys.modules["iterm2"] = iterm2 = mock.MagicMock()
 from claude_projects import app
 from tests.support import FakeApp, FakeTab, FakeWindow, claude_session
 
 tab = claude_session("GUID", "fix it", "/", int(sys.argv[1]))
-iterm2.async_get_app = mock.AsyncMock(return_value=FakeApp(FakeWindow(FakeTab(tab))))
-asyncio.run(asyncio.wait_for(app.main(None), int(sys.argv[2])))
+
+async def answer(connection):
+    if os.environ.get("ITERM_NEVER_ANSWERS"):  # as when iTerm2 quits first: this wait has no end
+        open(os.path.expanduser("~/unanswered"), "w").close()
+        await asyncio.Event().wait()
+    return FakeApp(FakeWindow(FakeTab(tab)))
+
+iterm2.async_get_app = answer
+
+async def closed():  # iTerm2's end of the connection, open until the test drops this file
+    while not os.path.exists(os.path.expanduser(f"~/hang-up-{os.getpid()}")):
+        await asyncio.sleep(0.05)
+
+connection = mock.MagicMock()
+connection.websocket.wait_closed = closed
+asyncio.run(asyncio.wait_for(app.main(connection), int(sys.argv[2])))
 """
 
 
@@ -131,16 +146,23 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         self.assertEqual(self.fudge("--pin", NEW, "off").returncode, 0)
         self.assertEqual([row["pinned"] for row in self.rows()], [False])
 
-    def start_script(self):
-        """The iTerm2 script as iTerm2 starts it: once its address and the record of its tabs are there, it is up."""
+    def script_command(self):
+        return ["/usr/bin/python3", "-c", SCRIPT, self.old, str(SCRIPT_LIFETIME)]
+
+    def launch(self, **env):
+        """Runs the iTerm2 script as iTerm2 does, and leaves it in self.script."""
         errors = self.home / "script.err"
         with errors.open("w") as stderr:
-            self.script = subprocess.Popen(["/usr/bin/python3", "-c", SCRIPT, self.old, str(SCRIPT_LIFETIME)], cwd=ROOT,
-                                           env=self.env, stderr=stderr)
+            self.script = subprocess.Popen(self.script_command(), cwd=ROOT, env=dict(self.env, **env), stderr=stderr)
         self.addCleanup(self.script.wait)
         self.addCleanup(self.script.kill)
         self.errors = errors.read_text
-        self.wait_for(lambda: self.address.load()[0] and (self.cache / "tabs" / "layout.json").exists(), "the script to come up")
+
+    def start_script(self):
+        """Once it listens and the record of its tabs is there, it is up."""
+        self.launch()
+        self.wait_for(lambda: iterm_script_running(self.address) and (self.cache / "tabs" / "layout.json").exists(),
+                      "the script to come up")
 
     def wait_for(self, condition, what):
         """The condition's value once it holds; fails when the script stops or WAIT seconds pass first."""
@@ -193,6 +215,37 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         self.assertEqual(self.fudge("--focus", NEW).returncode, 0)
         hooks = json.loads((self.home / ".claude" / "settings.json").read_text())["hooks"]
         self.assertEqual(sorted(hooks), sorted(EVENTS))
+        self.assertEqual(self.stop_script(), "")
+
+    def test_a_second_copy_of_the_iterm_script_ends_at_once_and_leaves_the_first_one_alone(self):
+        """Two quick clicks, or a click while the script restarts, can launch one: iTerm2 runs it all the same."""
+        self.move_a_pinned_conversation()
+        self.start_script()
+        address = self.address.load()
+        second = subprocess.run(self.script_command(), cwd=ROOT, env=self.env, capture_output=True, text=True,
+                                timeout=WAIT)
+        self.assertEqual(second.returncode, 0, second.stderr)  # not empty: SCRIPT's `wait_for` task reports the exit
+        self.assertRegex(second.stdout, r"\A.*already running.*\n\Z")  # one line, for iTerm2's script console
+        self.assertEqual(self.address.load(), address)
+        self.assertEqual([row["id"] for row in self.rows(self.state())], ["GUID"])
+        self.assertEqual(self.stop_script(), "")
+
+    def test_a_copy_iterm2_never_answered_does_not_keep_the_next_one_out(self):
+        self.move_a_pinned_conversation()
+        self.launch(ITERM_NEVER_ANSWERS="1")
+        self.wait_for((self.home / "unanswered").exists, "a copy to be left waiting on iTerm2")
+        self.start_script()
+        self.assertEqual([row["id"] for row in self.rows(self.state())], ["GUID"])
+        self.assertEqual(self.stop_script(), "")
+
+    def test_the_iterm_script_ends_with_its_connection_to_iterm2_and_the_next_copy_takes_over(self):
+        """iTerm2 leaves its scripts running when it quits: one left so would keep the next copy out."""
+        self.move_a_pinned_conversation()
+        self.start_script()
+        (self.home / f"hang-up-{self.script.pid}").touch()
+        self.assertEqual((self.script.wait(timeout=WAIT), self.errors()), (0, ""))
+        self.start_script()
+        self.assertEqual([row["id"] for row in self.rows(self.state())], ["GUID"])
         self.assertEqual(self.stop_script(), "")
 
     def test_a_conversation_opened_from_fudge_opens_again_once_it_has_ended_in_its_tab(self):

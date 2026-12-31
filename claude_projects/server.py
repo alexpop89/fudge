@@ -42,9 +42,6 @@ class PanelServer:
         bound_port = self._server.sockets[0].getsockname()[1]
         return f"http://127.0.0.1:{bound_port}/{self._token}/"
 
-    async def serve_forever(self) -> None:
-        await self._server.serve_forever()
-
     async def close(self) -> None:
         self._server.close()
         await self._server.wait_closed()

@@ -98,6 +98,7 @@ class ControllerTest(unittest.TestCase):
         self.effects.focus_problem = None
         self.keys("click:s:b", "enter")
         self.assertEqual(self.effects.copied, ["claude --resume conv-b"])  # whatever the core says reopens it
+        self.assertEqual(self.effects.opened, [])  # `focus` tried already: opening would start the script and ask again
 
     def test_enter_on_a_closed_conversation_opens_it_in_a_new_iterm_tab_when_the_script_runs(self):
         self.effects.open_answer = ""

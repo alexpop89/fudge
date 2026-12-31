@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .installer import (AUTOLAUNCH, EVENTS, HOOK_COMMAND, INSTALL_DIR, SETTINGS, add_hooks, missing_events,
+from .installer import (EVENTS, HOOK_COMMAND, INSTALL_DIR, LAUNCH_SCRIPT, SETTINGS, add_hooks, missing_events,
                         update_settings)
 from .updater import Git, head, pull
 
@@ -67,7 +67,7 @@ async def check_once(git, started: str, restart: Callable[[], Awaitable[None]]) 
 async def restart(server) -> None:
     """Frees the port first, so the new copy takes the same address."""
     await server.close()
-    subprocess.Popen(["/usr/bin/osascript", "-e", f'tell application "iTerm2" to launch API script named "{AUTOLAUNCH.name}"'])
+    subprocess.Popen(LAUNCH_SCRIPT)
     os._exit(0)  # the new copy is starting; nothing here needs a clean shutdown
 
 

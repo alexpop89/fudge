@@ -157,7 +157,9 @@ class PanelEndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["conversation"], row["status"]), (BUILD_ID, "working"))
         address = PanelAddress(self.tmp_sessions().parent / "panel-address.json")
         address.save(self.base)
-        self.assertEqual(await asyncio.to_thread(focus_session, BUILD_ID, address, self.tmp_sessions()), "")
+        with mock.patch("claude_projects.iterm_bridge.start_iterm_script") as start:  # never the real one
+            self.assertEqual(await asyncio.to_thread(focus_session, BUILD_ID, address, self.tmp_sessions()), "")
+        start.assert_not_called()
         self.assertEqual(self.pawpy.activations, [(True, True)])
 
     async def test_clicking_a_session_activates_it(self):

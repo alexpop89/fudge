@@ -5,11 +5,14 @@ local routes `fudge --focus` and `fudge --open` use to switch to a tab or open o
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import fcntl
 import logging
 import os
 import re
+import sys
 import time
-from typing import Awaitable, Callable, NamedTuple, Optional, Tuple
+from typing import IO, Awaitable, Callable, NamedTuple, Optional, Tuple
 
 import iterm2
 
@@ -165,8 +168,24 @@ async def _start_server(services: Services) -> PanelServer:
     return server
 
 
+def _only_copy() -> IO[str]:
+    """The lock to hold while this copy runs. Another one ends here: two quick clicks, or a click while the script
+    restarts, can launch it, and iTerm2 lets it run."""
+    folder = default_dir(os.environ).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = open(folder / "iterm-script.lock", "a")
+    with contextlib.suppress(BlockingIOError):
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+    print("Fudge's script is already running, so this copy ends.")
+    sys.exit(0)  # iTerm2 calls any other status a failure, and run_forever goes on after main only returns
+
+
 async def main(connection: iterm2.Connection) -> None:
-    app, seen = await iterm2.async_get_app(connection), SeenStore()
+    app = await iterm2.async_get_app(connection)
+    # Only once iTerm2 has answered: a copy it quit on first waits above for good, and must hold no lock. Still before
+    # anything is built, saved or painted.
+    lock, seen = _only_copy(), SeenStore()  # noqa: F841 - the lock is kept until we exit
     services, shown = build_services(app, connection, seen)
     await _logged(asyncio.to_thread(ensure_hooks), "register new hook events")
     namer = AutoNamer(shown, ItermTerminal(app), ConversationNamer(HistoryIndex()))
@@ -176,4 +195,4 @@ async def main(connection: iterm2.Connection) -> None:
     watching = asyncio.create_task(_watch(services, watchers))  # noqa: F841 - keep a reference until we exit
     server = await _start_server(services)
     updating = asyncio.create_task(keep_current(server))  # noqa: F841 - keep a reference until we exit
-    await server.serve_forever()
+    await connection.websocket.wait_closed()  # iTerm2 quit: a script left running would keep the next one out

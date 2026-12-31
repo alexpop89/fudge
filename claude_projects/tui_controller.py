@@ -92,7 +92,7 @@ class Controller:
             self._refresh_state()
         problem = self._effects.focus(conversation)  # through the iTerm2 script, which knows the session's tab
         if problem is None:  # it runs in the background and there's no script to open it with: hand out its command
-            return self._resume(conversation)
+            return self._copy_command(conversation)  # not `_resume`: `focus` already tried to open it
         if problem:
             self._say("Marked as seen." if done else problem)
 
@@ -100,6 +100,9 @@ class Controller:
         opened = self._effects.open(conversation_id)  # a new iTerm2 tab, when the iTerm2 script is there to open it
         if opened is not None:
             return self._say(opened or "Opened in a new iTerm2 tab.")
+        self._copy_command(conversation_id)
+
+    def _copy_command(self, conversation_id: str) -> None:
         command, problem = self._core.resume_command(conversation_id)
         if problem:
             return self._say(problem)
