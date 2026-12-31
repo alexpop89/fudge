@@ -22,11 +22,22 @@ class SessionSnapshot:
     attached: str = ""  # the background session it is attached to, whose conversation it shows
 
 
+class NoPins:
+    """For a view of the open sessions alone, the iTerm2 script's: nothing it does with one needs pins, and listing the
+    closed ones means reading their transcripts."""
+
+    def is_pinned(self, conversation_id: str) -> bool:
+        return False
+
+    def closed(self, live) -> list:
+        return []
+
+
 class ViewBuilder:
     """details: details_for(snapshot) -> Details. resolver: root_for(directory) -> str.
     pinned: is_pinned(conversation_id), closed(live conversation ids) -> [(root, row)]."""
 
-    def __init__(self, details, resolver, pinned, home: str = os.path.expanduser("~")):
+    def __init__(self, details, resolver, pinned=NoPins(), home: str = os.path.expanduser("~")):
         self._details, self._resolver, self._pinned, self._labels = details, resolver, pinned, ProjectLabels(home)
 
     def build(self, snapshots: Sequence[SessionSnapshot]) -> dict:

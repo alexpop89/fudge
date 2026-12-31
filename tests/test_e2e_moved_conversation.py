@@ -32,6 +32,12 @@ sys.modules["iterm2"] = iterm2 = mock.MagicMock()
 from claude_projects import app
 from tests.support import FakeApp, FakeTab, FakeWindow, claude_session
 
+def note_reads(event, args):  # every conversation file this script opens, one a line in ~/opened
+    if event == "open" and str(args[0]).endswith(".jsonl"):
+        with open(os.path.expanduser("~/opened"), "a") as log:
+            log.write(os.path.basename(args[0]) + "\\n")
+
+sys.addaudithook(note_reads)
 tab = claude_session("GUID", "fix it", "/", int(sys.argv[1]))
 
 async def answer(connection):
@@ -210,11 +216,34 @@ class MovedConversationEndToEndTest(unittest.TestCase):
         (self.home / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [ours]}}))
         self.start_script()
         [row] = self.rows(self.state())
-        self.assertEqual((row["id"], row["conversation"], row["status"], row["pinned"]), ("GUID", NEW, "working", True))
+        self.assertEqual((row["id"], row["conversation"], row["status"], row["pinned"]), ("GUID", NEW, "working", False))
         self.assertEqual([agent["id"] for agent in row["agents"]], ["b1", EARLIER])
         self.assertEqual(self.fudge("--focus", NEW).returncode, 0)
         hooks = json.loads((self.home / ".claude" / "settings.json").read_text())["hooks"]
         self.assertEqual(sorted(hooks), sorted(EVENTS))
+        self.assertEqual(self.stop_script(), "")
+
+    def opened(self):
+        """The conversation files the script has opened so far, by name."""
+        log = self.home / "opened"
+        return log.read_text().split() if log.exists() else []
+
+    def test_the_iterm_script_reads_no_conversation_until_it_needs_one_and_then_only_that_one(self):
+        """A click that starts the script waits 5 s for it, and reading every conversation takes longer than that."""
+        self.env["PATH"] = "/usr/bin:/bin"  # no `claude` there: a wrong turn must never ask the real one for a name
+        self.old = self.process(OLD, kind="interactive", status="idle")
+        self.transcript(OLD, {"type": "custom-title", "customTitle": "mine", "sessionId": OLD})
+        self.transcript(BUILD), self.transcript(EARLIER)
+        self.assertEqual(self.fudge("--pin", BUILD, "on").returncode, 0)
+        self.start_script()
+        self.assertEqual([row["conversation"] for row in self.rows(self.state())], [OLD])  # not the pinned, closed one
+        self.assertEqual(self.opened(), [])
+        self.assertEqual(self.fudge("--open", BUILD).returncode, 0)
+        self.assertEqual(self.opened(), [f"{BUILD}.jsonl"])
+        now = time.time() * 1000  # the tab's conversation is now due for a name
+        self.register(self.old, OLD, kind="interactive", status="idle", startedAt=now - 600_000, statusUpdatedAt=now - 400_000)
+        self.wait_for(lambda: len(self.opened()) > 1, "the script to look up the conversation it is due to name")
+        self.assertEqual(self.opened(), [f"{BUILD}.jsonl", f"{OLD}.jsonl"])
         self.assertEqual(self.stop_script(), "")
 
     def test_a_second_copy_of_the_iterm_script_ends_at_once_and_leaves_the_first_one_alone(self):

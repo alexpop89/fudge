@@ -62,16 +62,11 @@ class StatusesOfTest(unittest.TestCase):
                               {"sessions": [{"id": "b", "status": "idle"}]}]}
         self.assertEqual(statuses_of(state), {"a": "waiting", "b": "idle"})
 
-    def test_pinned_closed_conversations_are_not_iterm_sessions(self):
-        state = {"projects": [{"sessions": [{"id": "a", "status": "idle"}, {"id": "c-old", "status": "closed"}]}]}
-        self.assertEqual(statuses_of(state), {"a": "idle"})
-
 
 class ConversationsOfTest(unittest.TestCase):
     def test_maps_each_open_tab_to_its_conversation(self):
         state = {"projects": [{"sessions": [{"id": "a", "status": "idle", "conversation": "c-a"},
-                                            {"id": "b", "status": "idle", "conversation": ""},
-                                            {"id": "c-old", "status": "closed", "conversation": "c-old"}]}]}
+                                            {"id": "b", "status": "idle", "conversation": ""}]}]}
         self.assertEqual(conversations_of(state), {"a": "c-a"})
 
 

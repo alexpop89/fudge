@@ -28,7 +28,7 @@ from .resumer import ALREADY_OPEN
 from .seen_store import SeenStore
 from .session_details import DetailsLookup
 from .status_store import StatusStore, default_dir
-from .transcripts import is_session_id, read_conversation_fast
+from .transcripts import read_conversation_fast
 from .usage import UsageReader
 from .view_model import ViewBuilder
 
@@ -90,7 +90,7 @@ def resume_command(session_id: str, paths: LocalPaths = LocalPaths(), alive: Cal
         return attach_command(job), ""
     if session_id in registry.live_session_ids():
         return "", ALREADY_OPEN
-    found = DirectTranscripts(paths.projects).get(session_id) if is_session_id(session_id) else None
+    found = DirectTranscripts(paths.projects).get(session_id)
     problem = resume_problem(found)
     return ("", problem) if problem else (f"cd {shlex.quote(found[0].cwd)} && claude --resume {session_id}", "")
 

@@ -16,11 +16,12 @@ UNSAFE_FOLDER = "That conversation's folder name has control characters, so it c
 
 
 class Resumer:
-    """index: find(id) -> (Conversation, mtime) or None. opened: live_session_ids(), remember(id, tab), job_of(id).
+    """transcripts() -> DirectTranscripts, made anew for each lookup, so a long-running script sees what was written
+    since. opened: live_session_ids(), remember(id, tab), job_of(id).
     launcher: async open(cwd, id) or attach(job) -> the new tab's iTerm2 session id."""
 
-    def __init__(self, index, opened, launcher):
-        self._index, self._opened, self._launcher = index, opened, launcher
+    def __init__(self, transcripts, opened, launcher):
+        self._transcripts, self._opened, self._launcher = transcripts, opened, launcher
         self._locks = defaultdict(asyncio.Lock)
 
     async def resume(self, session_id: str) -> Optional[dict]:
@@ -41,7 +42,7 @@ class Resumer:
         return {"ok": True}
 
     def _check(self, session_id: str) -> Union[None, Conversation, dict]:
-        found = self._index.find(session_id)
+        found = self._transcripts().get(session_id)
         if found is None:
             return None
         if session_id in self._opened.live_session_ids():

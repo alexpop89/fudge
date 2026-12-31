@@ -13,7 +13,7 @@ from typing import Callable, List, Optional
 
 from .history_index import DEFAULT_DIR
 from .renamer import RenameRefused, clean_title
-from .transcripts import Conversation, is_session_id, user_prompts
+from .transcripts import Conversation, is_session_id, read_conversation, user_prompts
 
 RULES = (
     "You name coding sessions so the user can pick one out of a long list. The user's messages from one session "
@@ -58,7 +58,8 @@ def _command() -> List[str]:
 
 
 def _transcript(session_id: str, projects: Path) -> Path:
-    paths = sorted(projects.glob(f"*/{session_id}.jsonl"), key=lambda path: path.stat().st_mtime)
+    files = filter(Path.exists, projects.glob(f"*/{session_id}.jsonl"))  # from 3.12, glob lists dangling links
+    paths = sorted(files, key=lambda path: path.stat().st_mtime)
     return paths[-1] if paths else projects / "missing.jsonl"
 
 
@@ -85,13 +86,15 @@ def clean_suggestion(text: str) -> Optional[str]:
 
 
 class ConversationNamer:
-    """index: find(session_id) -> (Conversation, mtime). ask(conversation) -> Optional[str]. None: leave it alone."""
+    """transcripts(reader=...) -> DirectTranscripts, made anew for each lookup. ask(conversation) -> Optional[str].
+    None: leave it alone."""
 
-    def __init__(self, index, ask: Callable[[Conversation], Optional[str]] = ask_claude):
-        self._index, self._ask = index, ask
+    def __init__(self, transcripts, ask: Callable[[Conversation], Optional[str]] = ask_claude):
+        self._transcripts, self._ask = transcripts, ask
 
     def __call__(self, session_id: str) -> Optional[str]:
-        found = self._index.find(session_id)
+        # Read whole: a name the user gave always wins, and the two-ends read can miss one in the middle of a big file.
+        found = self._transcripts(reader=read_conversation).get(session_id)
         if found is None or found[0].named:
             return None  # not a conversation Claude can name, or one that already has a name
         return self._ask(found[0]) or found[0].ai_title or None
