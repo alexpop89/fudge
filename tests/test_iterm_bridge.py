@@ -22,14 +22,20 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.address = PanelAddress(base / "panel-address.json")
         self.registry = base / "sessions"
         self.registry.mkdir()
-        self.focused, self.resumed, self.resume_answer = [], [], {"ok": True}
+        self.focused, self.resumed, self.resume_answer, self.delay = [], [], {"ok": True}, 0
         self.rows = [{"id": "GUID-1", "conversation": CLAUDE_ID, "status": "idle"}]
 
         async def state():
             return {"projects": [{"sessions": self.rows}]}
 
         self.server = PanelServer(Routes(state, self.focus, self.resume), token="bridgetest0000000000000")
-        self.address.save(await self.server.start())
+        self.url = await self.server.start()
+        self.address.save(self.url)
+        self.starts, self.comes_up = [], False
+        # No click here may start the real script: a stopped one gets this stand-in.
+        patched = mock.patch("claude_projects.iterm_bridge.start_iterm_script", self.start)
+        patched.start()
+        self.addCleanup(patched.stop)
 
     async def asyncTearDown(self):
         await self.server.close()
@@ -41,7 +47,20 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def resume(self, session_id):
         self.resumed.append(session_id)
+        await asyncio.sleep(self.delay)
         return self.resume_answer
+
+    def start(self, address):
+        """Stands in for starting the script: one that comes up saves where it listens."""
+        self.starts.append(address)
+        if self.comes_up:
+            address.save(self.url)
+        return self.comes_up
+
+    def stop_script(self):
+        """Nothing listens for a click until a start brings the server up."""
+        Path(self.tmp.name, "panel-address.json").unlink()
+        self.comes_up = True
 
     async def call(self, function, *args):
         return await asyncio.to_thread(function, *args)
@@ -51,7 +70,24 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_switches_to_the_iterm_tab_holding_a_claude_conversation(self):
         self.assertEqual(await self.click(), "")
-        self.assertEqual(self.focused, ["GUID-1"])
+        self.assertEqual((self.focused, self.starts), (["GUID-1"], []))
+
+    async def test_a_click_starts_a_stopped_script_once_and_then_switches(self):
+        self.stop_script()
+        self.assertEqual(await self.click(), "")
+        self.assertEqual((self.starts, self.focused), ([self.address], ["GUID-1"]))
+
+    async def test_opening_starts_a_stopped_script_once_and_then_opens(self):
+        self.stop_script()
+        self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), "")
+        self.assertEqual((self.starts, self.resumed), ([self.address], [CONVERSATION]))
+
+    async def test_a_script_too_slow_to_answer_is_neither_started_nor_asked_twice(self):
+        self.delay = 0.3
+        with mock.patch("claude_projects.iterm_bridge._TIMEOUT", 0.1):
+            self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), NOT_RUNNING)
+        self.assertEqual((self.starts, self.resumed), ([], [CONVERSATION]))
+        await asyncio.sleep(self.delay)  # the server's late answer goes out before it is closed
 
     async def test_says_why_it_cannot_switch(self):
         self.rows = [{"id": "GUID-2", "conversation": "other", "status": "idle"}]
@@ -71,6 +107,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.resumed, [CLAUDE_ID])
         await self.server.close()
         self.assertIsNone(await self.click())
+        self.assertEqual(len(self.starts), 1)  # the branch that would open a tab asks for no second start
         with mock.patch("claude_projects.iterm_bridge.focus_session", return_value=None):
             self.assertEqual(cli_focus(CLAUDE_ID), 2)  # the pane then copies the command
 
@@ -80,17 +117,19 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.resume_answer = {"ok": False, "error": "That conversation is already open."}
         self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), "That conversation is already open.")
 
-    async def test_without_a_running_iterm_script_both_say_so(self):
+    async def test_with_a_script_that_cannot_be_started_both_say_so_after_one_try_each(self):
         await self.server.close()
         self.assertEqual(await self.click(), NOT_RUNNING)
+        self.assertEqual(len(self.starts), 1)
         self.assertEqual(await self.call(open_conversation, CONVERSATION, self.address), NOT_RUNNING)
+        self.assertEqual(len(self.starts), 2)
 
     async def test_another_program_on_the_saved_port_that_does_not_speak_http_counts_as_no_script(self):
         await self.server.close()
 
         async def garbage(reader, writer):
-            await reader.readuntil(b"\r\n\r\n")
-            writer.write(b"not http at all\r\n\r\n")
+            if await reader.read(65536):  # the look for a listener sends nothing
+                writer.write(b"not http at all\r\n\r\n")
             writer.close()
 
         other = await asyncio.start_server(garbage, "127.0.0.1", 0)

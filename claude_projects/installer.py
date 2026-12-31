@@ -17,6 +17,10 @@ INSTALL_DIR = Path(__file__).resolve().parent.parent
 HOOK_COMMAND = f"/usr/bin/python3 {shlex.quote(str(INSTALL_DIR / 'record_status.py'))}"
 SETTINGS = Path.home() / ".claude" / "settings.json"
 AUTOLAUNCH = Path.home() / "Library" / "Application Support" / "iTerm2" / "Scripts" / "AutoLaunch" / "claude_projects.py"
+# Starts that script by name in an open iTerm2. Here, not in desktop.py, because the update check runs it: a release
+# that breaks what the list imports must still let its fix in.
+LAUNCH_SCRIPT = ["/usr/bin/osascript", "-e",
+                 f'tell application "iTerm2" to launch API script named "{AUTOLAUNCH.name}"']
 SHIM = f'''"""iTerm2 AutoLaunch shim: starts Fudge's background script, which lives in {INSTALL_DIR}."""
 import sys
 

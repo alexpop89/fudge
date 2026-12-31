@@ -134,11 +134,14 @@ class PaneInstallTest(Upstream):
             time.sleep(0.05)
 
     def push_a_broken_list_then_its_fix_with_a_new_event(self):
-        snapshot, installer = ((ROOT / "claude_projects" / name).read_text()
-                               for name in ("pane_snapshot.py", "installer.py"))
-        self.push_update('raise RuntimeError("an update broke the list")\n', "claude_projects/pane_snapshot.py")
+        snapshot, desktop, installer = ((ROOT / "claude_projects" / name).read_text()
+                                        for name in ("pane_snapshot.py", "desktop.py", "installer.py"))
+        broken = 'raise RuntimeError("an update broke the list")\n'
+        self.commit(self.other, "claude_projects/desktop.py", broken)  # which the list imports too
+        self.push_update(broken, "claude_projects/pane_snapshot.py")
         pull(self.git)
         self.commit(self.other, "claude_projects/installer.py", installer.replace("EVENTS = (", 'EVENTS = ("NewEvent", '))
+        self.commit(self.other, "claude_projects/desktop.py", desktop)
         self.push_update(snapshot, "claude_projects/pane_snapshot.py")
 
     def test_a_list_broken_by_an_update_still_lets_in_its_fix_whose_new_event_the_next_run_registers(self):

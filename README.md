@@ -130,7 +130,7 @@ Resume this session with:
 claude --resume 3b1f6c2a-8d4e-4f7b-9a50-2c6e7d1b9f03
 ```
 
-To get the conversation back, click its row in Fudge. With the Fudge iTerm2 script running, it opens in a new iTerm2 tab; otherwise Fudge copies the command that resumes it, and you paste that into a terminal. Or go to the parked tab and run the `claude --resume` command you find there. Either way the whole history comes back. (A tab that runs `claude` with no shell under it closes, as it does when you quit; its row in Fudge stays.)
+To get the conversation back, click its row in Fudge. With the Fudge iTerm2 script, it opens in a new iTerm2 tab (the click starts a stopped script if iTerm2 is open); otherwise Fudge copies the command that resumes it, and you paste that into a terminal. Or go to the parked tab and run the `claude --resume` command you find there. Either way the whole history comes back. (A tab that runs `claude` with no shell under it closes, as it does when you quit; its row in Fudge stays.)
 
 To park a conversation yourself, press **Park** on its row, in Finished or, for an idle one, under its project, however recent it is. If Fudge won't park it, it says why. The small ✕ on a parked row takes it off the list: the conversation moves to Older conversations and nothing in it is lost. A pinned one keeps its pin, and so its row.
 
@@ -168,7 +168,7 @@ Fudge can also run on its own, outside Claude Code, as a text panel in a termina
 ~/.config/fudge/fudge
 ```
 
-It lists every Claude Code session on your Mac, whatever terminal it runs in, with Needs you, Finished, background work, pins, Older conversations and usage, and it sends notifications through macOS. Keys: arrows to move, Enter to open (with the iTerm2 script running, that switches to the session's tab, or opens a closed conversation in a new one), `p` to pin or unpin, `/` to search older conversations, `q` to quit. The mouse works too.
+It lists every Claude Code session on your Mac, whatever terminal it runs in, with Needs you, Finished, background work, pins, Older conversations and usage, and it sends notifications through macOS. Keys: arrows to move, Enter to open (with the iTerm2 script, that switches to the session's tab, or opens a closed conversation in a new one; a stopped script is started first if iTerm2 is open), `p` to pin or unpin, `/` to search older conversations, `q` to quit. The mouse works too.
 
 Outside iTerm2, Fudge can't switch you to a session's tab, name conversations or colour tabs, so a few things in this panel work differently:
 
@@ -226,7 +226,7 @@ Everything stays on your Mac.
 - A `claude -p` run shows under the session that launched it when it runs with `CLAUDE_CODE_SESSION_ATTENDED=0` and was started from that session's own commands. A session tells the runs it launches who it is when it starts, so one started before Fudge did that lists them only after a restart.
 - `claude -p` runs that a hook or another plugin starts aren't listed, and one started as a background command shows twice, once as the command and once as the run. After a `/clear`, the background commands, runs and subagents a session started before it keep showing under it until each ends (with Claude Code 2.1.214 or later; before 2.1.358, subagents may drop out of the list).
 - Finished is shared by the pane, the `fudge` view and iTerm2's tab colours, and survives restarts. Only the pane keeps a parked conversation there: the `fudge` view lists it under Older conversations, or under its project if it's pinned. A conversation Fudge sees for the first time counts as seen, so an upgrade doesn't fill Finished with old sessions.
-- If a click says the Fudge iTerm2 script isn't running, start it in iTerm2 from **Scripts > AutoLaunch > claude_projects.py**. If it stops again, run `git pull` in the install folder and start it once more; **Scripts > Manage > Console** shows any error.
+- If the Fudge iTerm2 script has stopped, clicking a session or a conversation in Fudge starts it again, as long as iTerm2 is open. If a click still says the script isn't running, start it in iTerm2 from **Scripts > AutoLaunch > claude_projects.py**. If it stops again, run `git pull` in the install folder and start it once more; **Scripts > Manage > Console** shows any error.
 - If iTerm2's toolbelt still shows a Fudge tool after an update, blank or saying "not found", untick **Fudge** under **View > Toolbelt**. The name stays in that menu and does nothing.
 
 ## Development

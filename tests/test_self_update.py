@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from claude_projects import self_update
-from claude_projects.installer import EVENTS, INSTALL_DIR
+from claude_projects.installer import EVENTS, INSTALL_DIR, LAUNCH_SCRIPT
 
 OURS = "/usr/bin/python3 /x/record_status.py"
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +144,15 @@ class KeepCurrentTest(unittest.IsolatedAsyncioTestCase):
             restart.assert_not_called()
             await follow.call_args.args[0]()
         restart.assert_awaited_once_with(server)
+
+    async def test_a_restart_frees_the_port_launches_the_script_and_ends(self):
+        server = mock.AsyncMock()
+        # both stood in: the one would start the real script, the other end the tests
+        with mock.patch.object(subprocess, "Popen") as popen, mock.patch.object(os, "_exit") as ended:
+            await self_update.restart(server)
+        server.close.assert_awaited_once_with()
+        popen.assert_called_once_with(LAUNCH_SCRIPT)
+        ended.assert_called_once_with(0)
 
 
 class ReleaseTest(unittest.TestCase):
