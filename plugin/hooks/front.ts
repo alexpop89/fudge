@@ -47,9 +47,13 @@ export async function frontSession($: $): Promise<string | null> {
   return (await readJson<Front>($, await frontPath($)))?.session ?? null
 }
 
-// The session whose split has focus; undefined where this terminal hasn't shown it reports focus.
+// The session whose split has focus; undefined where this terminal hasn't shown it reports focus, or where the last
+// report came from another tab: whoever looks at this Fudge is in its tab, so that report is late or one was missed.
 export async function focusedSession($: $): Promise<string | null | undefined> {
-  return (await read($, knowsFocus)) ? frontSession($) : undefined
+  if (!(await read($, knowsFocus))) return undefined
+  const front = await readJson<Front>($, await frontPath($))
+  const here = located()
+  return here !== null && front?.tab !== here.tab ? undefined : (front?.session ?? null)
 }
 
 // Whether you may be looking at this session: its split has focus, or the terminal can't say it hasn't.

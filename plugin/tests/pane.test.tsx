@@ -920,6 +920,41 @@ test('the Fudge in a split you are not typing in keeps up while its tab is in fr
   await band.unmount()
 })
 
+test('a conversation in another tab is never marked, even when it was the last to report focus', async ($, on) => {
+  const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a', 'GUID-R': 'b' }, { session: 'b', at: NOW_MS - 10_000 })
+  const layout = `${TABS}/layout.json`
+  record.files![layout] = JSON.stringify({ ...JSON.parse(record.files![layout]!), active: { 37: 'GUID-R' } })
+  engine(on, running(NOW_MS / 1000, 'a', 'b', 'c'), record)
+  await start($)
+  const band = await $.ui.mount(BAND)
+  await band.setWindowFocused(false)
+  await band.setWindowFocused(true) // you're in b's split, and c's tab reports focus late
+  record.files![FRONT] = JSON.stringify({ session: 'c', tab: 'iterm99', at: NOW_MS })
+  await fileChanged($, FRONT)
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('▌')
+  expect((await ui.find({ type: 'Button', key: 'open:c' }))?.text).not.toContain('▌')
+  await ui.unmount()
+  await band.unmount()
+})
+
+test('a terminal that reports focus but can\'t name its tabs marks the conversation that last had it', async ($, on) => {
+  const record: Record_ = { runs: [], own: 'a', files: {} }
+  engine(on, running(NOW_MS / 1000, 'a', 'b'), record)
+  await start($)
+  const band = await $.ui.mount(BAND)
+  await band.setWindowFocused(false) // you moved to b, which may be a split beside this one
+  record.files![FRONT] = JSON.stringify({ session: 'b', tab: null, at: NOW_MS })
+  await band.setWindowFocused(true)
+  record.files![FRONT] = JSON.stringify({ session: 'b', tab: null, at: NOW_MS })
+  await fileChanged($, FRONT)
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Button', key: 'open:b' }))?.text).toContain('▌')
+  expect((await ui.find({ type: 'Button', key: 'open:a' }))?.text).not.toContain('▌')
+  await ui.unmount()
+  await band.unmount()
+})
+
 test('where the terminal reports focus, the split with focus is the one marked, whatever the tab\'s layout says', async ($, on) => {
   const record = twoSplits('GUID-R', SIDE_BY_SIDE, { 'GUID-L': 'a' }, { session: 'b', at: NOW_MS - 10_000 }) // layout: a's split active
   engine(on, running(NOW_MS / 1000, 'a', 'b'), record)

@@ -69,8 +69,8 @@ function pick(live: Placed[]): Placed | undefined {
   return [...live].sort((a, b) => b.split[first] - a.split[first] || b.split[then] - a.split[then])[0]
 }
 
-// The conversation in the split you're in: the one whose split has focus, as the terminal reports it. A terminal
-// that hasn't shown it reports focus leaves it to the tab's active split, or to this one where it can't say either.
+// The conversation in the split you're in: the one whose split has focus, as the terminal reports it. With no such
+// report from this tab, it's the one in the tab's active split, or this one where the terminal can't say either.
 export async function noticeFront($: $): Promise<void> {
   const told = await focusedSession($)
   const session = told !== undefined ? told : await activeSplitSession($)
